@@ -2,6 +2,12 @@ node_modules/
 .next/
 .env
 .env.local
+.env.*
+!.env.example
 _contexto_local/
+/data/muirapiranga_case.db
 *.db-wal
 *.db-shm
+*.db-journal
+tsconfig.tsbuildinfo
+next-env.d.ts

@@ -1,0 +1,38 @@
+{
+  "name": "muirapiranga-ops",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Sistema Operacional e Analítico — Muirapiranga Incorporações S.A.",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "packageManager": "pnpm@12.14.0",
+  "scripts": {
+    "start": "node scripts/start.mjs",
+    "dev": "node scripts/bootstrap-cli.mjs && next dev",
+    "build": "next build",
+    "seed:users": "node scripts/seed-users.mjs",
+    "reset-db": "node scripts/reset-db.mjs",
+    "test": "node --import tsx --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "clsx": "^2.1.1",
+    "lucide-react": "^0.511.0",
+    "next": "^15.3.2",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "recharts": "^2.15.3",
+    "tailwind-merge": "^3.3.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.21",
+    "@types/react": "^19.1.4",
+    "@types/react-dom": "^19.1.4",
+    "autoprefixer": "^10.4.21",
+    "postcss": "^8.5.3",
+    "tailwindcss": "^3.4.17",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3"
+  }
+}
