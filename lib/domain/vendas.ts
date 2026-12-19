@@ -17,8 +17,6 @@ import type { UsuarioPublico } from "./auth";
 import { AppError } from "./errors";
 import { gerarParcelasContrato } from "./parcelas";
 
-const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
-
 export const NovoClienteSchema = z.object({
   nome: z
     .string()
@@ -59,13 +57,12 @@ export const RegistrarVendaSchema = z
     dt_assinatura: z
       .string()
       .trim()
-      .default(DATA_REFERENCIA_OFICIAL)
-      .refine((d) => isoDateRegex.test(d) && !Number.isNaN(Date.parse(`${d}T00:00:00Z`)), {
-        message: "Data de assinatura inválida (use AAAA-MM-DD).",
-      }),
+      .date("Data de assinatura inválida (use AAAA-MM-DD).")
+      .default(DATA_REFERENCIA_OFICIAL),
     valor_contrato: z.coerce
       .number()
-      .positive("O valor do contrato deve ser maior que zero."),
+      .finite()
+      .min(0.01, "O valor do contrato deve ser de pelo menos um centavo."),
     forma_pagamento: z.enum([
       "À vista",
       "Financiamento bancário",
