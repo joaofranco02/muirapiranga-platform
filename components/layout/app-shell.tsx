@@ -33,7 +33,7 @@ const NAV_ITEMS = [
     href: "/analitico",
     label: "Painel Analítico",
     icon: BarChart3,
-    badge: "Fase 3",
+    badge: null,
   },
   {
     href: "/assistente",
