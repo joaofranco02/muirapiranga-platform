@@ -12,17 +12,13 @@ import type { UsuarioPublico } from "./auth";
 import { AppError } from "./errors";
 import { type FormaPagamento, gerarParcelasContrato } from "./parcelas";
 
-const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
-
 export const DecisaoAprovacaoSchema = z.object({
   decisao: z.enum(["aprovar", "reprovar"]),
   dt_decisao: z
     .string()
     .trim()
-    .optional()
-    .refine((d) => !d || (isoDateRegex.test(d) && !Number.isNaN(Date.parse(`${d}T00:00:00Z`))), {
-      message: "Data da decisão inválida (use AAAA-MM-DD).",
-    }),
+    .date("Data da decisão inválida (use AAAA-MM-DD).")
+    .optional(),
   observacao: z.string().trim().max(500, "Observação deve ter no máximo 500 caracteres.").optional(),
 });
 

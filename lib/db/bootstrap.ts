@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { assertOperationalTarget } from "./protect-seed.mjs";
 
 export const SEED_DB_PATH = path.join(process.cwd(), "data", "seed", "muirapiranga_case.db");
 export const DEFAULT_DB_PATH = path.join(process.cwd(), "data", "muirapiranga_case.db");
@@ -13,15 +14,13 @@ export function resolveOperationalDbPath(): string {
 }
 
 export function ensureOperationalDbFile(targetPath = resolveOperationalDbPath()): void {
+  assertOperationalTarget(SEED_DB_PATH, targetPath);
   const dir = path.dirname(targetPath);
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }
   if (!fs.existsSync(targetPath)) {
-    if (!fs.existsSync(SEED_DB_PATH)) {
-      throw new Error(`Banco seed original não encontrado em ${SEED_DB_PATH}`);
-    }
-    fs.copyFileSync(SEED_DB_PATH, targetPath);
+    fs.copyFileSync(SEED_DB_PATH, targetPath, fs.constants.COPYFILE_EXCL);
   }
 }
 

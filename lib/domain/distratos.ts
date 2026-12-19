@@ -5,16 +5,12 @@ import { gravarHistoricoAuditoria } from "./auditoria";
 import type { UsuarioPublico } from "./auth";
 import { AppError } from "./errors";
 
-const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
-
 export const RegistrarDistratoSchema = z.object({
   dt_distrato: z
     .string()
     .trim()
-    .default(DATA_REFERENCIA_OFICIAL)
-    .refine((d) => isoDateRegex.test(d) && !Number.isNaN(Date.parse(`${d}T00:00:00Z`)), {
-      message: "Data do distrato inválida (use AAAA-MM-DD).",
-    }),
+    .date("Data do distrato inválida (use AAAA-MM-DD).")
+    .default(DATA_REFERENCIA_OFICIAL),
   motivo: z.string().trim().max(500, "O motivo deve ter no máximo 500 caracteres.").optional(),
 });
 

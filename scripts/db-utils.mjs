@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
+import { assertOperationalTarget } from "../lib/db/protect-seed.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -24,12 +25,13 @@ export function ensureOperationalDbExists(targetDbPath = DEFAULT_DB_PATH) {
   if (!fs.existsSync(SEED_DB_PATH)) {
     throw new Error(`Banco seed original não encontrado em: ${SEED_DB_PATH}`);
   }
+  assertOperationalTarget(SEED_DB_PATH, targetDbPath);
   const dir = path.dirname(targetDbPath);
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }
   if (!fs.existsSync(targetDbPath)) {
-    fs.copyFileSync(SEED_DB_PATH, targetDbPath);
+    fs.copyFileSync(SEED_DB_PATH, targetDbPath, fs.constants.COPYFILE_EXCL);
     console.log(`[DB] Banco operacional inicializado a partir do seed em: ${targetDbPath}`);
   }
 }
