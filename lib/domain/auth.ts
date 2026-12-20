@@ -144,8 +144,7 @@ function parseCookieHeader(cookieHeader: string | null): Record<string, string> 
   return result;
 }
 
-function toUsuarioPublico(row: Omit<UsuarioDbRow, "senha_hash">): UsuarioPublico {
-  const db = getDb();
+function toUsuarioPublico(row: Omit<UsuarioDbRow, "senha_hash">, db: ReturnType<typeof getDb>): UsuarioPublico {
   const politica = obterAlcadaNaData(db, row.perfil, DATA_REFERENCIA_OFICIAL);
   return {
     id_usuario: Number(row.id_usuario),
@@ -167,7 +166,7 @@ export function listarUsuariosDemo(): UsuarioPublico[] {
     )
     .all() as unknown as Array<Omit<UsuarioDbRow, "senha_hash">>;
 
-  return rows.map(toUsuarioPublico);
+  return rows.map((row) => toUsuarioPublico(row, db));
 }
 
 /**
@@ -204,12 +203,15 @@ export function autenticarUsuario(email: string, senhaPlana: string): {
     );
   }
 
-  const usuario = toUsuarioPublico(row);
+  const usuario = toUsuarioPublico(row, db);
   const token = signSessionToken(usuario.id_usuario);
   return { usuario, token };
 }
 
-function carregarUsuarioAtivoPorToken(token: string | undefined | null): UsuarioPublico {
+function carregarUsuarioAtivoPorToken(
+  token: string | undefined | null,
+  conectar = getDb
+): UsuarioPublico {
   const payload = verifySessionToken(token);
   if (!payload) {
     throw new AppError(
@@ -219,7 +221,7 @@ function carregarUsuarioAtivoPorToken(token: string | undefined | null): Usuario
     );
   }
 
-  const db = getDb();
+  const db = conectar();
   const row = db
     .prepare(
       `SELECT id_usuario, nome, email, perfil, ativo
@@ -241,7 +243,7 @@ function carregarUsuarioAtivoPorToken(token: string | undefined | null): Usuario
     );
   }
 
-  return toUsuarioPublico(row);
+  return toUsuarioPublico(row, db);
 }
 
 /**
@@ -250,11 +252,12 @@ function carregarUsuarioAtivoPorToken(token: string | undefined | null): Usuario
  */
 export function requireAuth(
   req: Request,
-  allowedProfiles?: readonly PerfilUsuario[]
+  allowedProfiles?: readonly PerfilUsuario[],
+  conectar = getDb
 ): UsuarioPublico {
   const cookiesMap = parseCookieHeader(req.headers.get("cookie"));
   const token = cookiesMap[SESSION_COOKIE_NAME];
-  const usuario = carregarUsuarioAtivoPorToken(token);
+  const usuario = carregarUsuarioAtivoPorToken(token, conectar);
 
   if (allowedProfiles && allowedProfiles.length > 0 && !allowedProfiles.includes(usuario.perfil)) {
     throw new AppError(

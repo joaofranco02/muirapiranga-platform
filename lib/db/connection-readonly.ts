@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
-import { getDb } from "./connection";
-import { ensureOperationalDbFile, resolveOperationalDbPath } from "./bootstrap";
+import { resolveOperationalDbPath, SEED_DB_PATH } from "./bootstrap";
+import { assertOperationalTarget } from "./protect-seed.mjs";
 
 let activeReadOnlyDb: DatabaseSync | null = null;
 let activeReadOnlyPath: string | null = null;
@@ -26,9 +26,8 @@ export function getReadOnlyDb(): DatabaseSync {
     activeReadOnlyPath = null;
   }
 
-  // Garante que o arquivo operacional e o bootstrap das views já existam
-  ensureOperationalDbFile(targetPath);
-  getDb();
+  // O início da aplicação prepara o banco. Uma consulta jamais cria ou migra arquivos.
+  assertOperationalTarget(SEED_DB_PATH, targetPath);
 
   const roDb = new DatabaseSync(targetPath, { readOnly: true });
   roDb.exec("PRAGMA query_only = ON;");
