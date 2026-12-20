@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { withImmediateTransaction } from "@/lib/db/connection";
+import { dataEfeito } from "./data-efeito";
 import {
-  DATA_REFERENCIA_OFICIAL,
   formatBRL,
   formatDateBR,
   formatPct,
@@ -15,11 +15,7 @@ import { type FormaPagamento, gerarParcelasContrato } from "./parcelas";
 
 export const DecisaoAprovacaoSchema = z.object({
   decisao: z.enum(["aprovar", "reprovar"]),
-  dt_decisao: z
-    .string()
-    .trim()
-    .date("Data da decisão inválida (use AAAA-MM-DD).")
-    .optional(),
+  dt_decisao: dataEfeito,
   observacao: z.string().trim().max(500, "Observação deve ter no máximo 500 caracteres.").optional(),
 });
 
@@ -147,11 +143,7 @@ export function processarDecisaoAprovacao(
       );
     }
 
-    const dtPadrao =
-      contrato.dt_assinatura > DATA_REFERENCIA_OFICIAL
-        ? contrato.dt_assinatura
-        : DATA_REFERENCIA_OFICIAL;
-    const dtDecisao = input.dt_decisao || dtPadrao;
+    const dtDecisao = input.dt_decisao;
 
     if (dtDecisao < contrato.dt_assinatura) {
       throw new AppError(

@@ -1,16 +1,13 @@
 import { z } from "zod";
 import { withImmediateTransaction } from "@/lib/db/connection";
-import { DATA_REFERENCIA_OFICIAL, formatBRL, formatDateBR } from "@/lib/formatters";
+import { formatBRL, formatDateBR } from "@/lib/formatters";
+import { dataEfeito } from "./data-efeito";
 import { gravarHistoricoAuditoria } from "./auditoria";
 import type { UsuarioPublico } from "./auth";
 import { AppError } from "./errors";
 
 export const RegistrarDistratoSchema = z.object({
-  dt_distrato: z
-    .string()
-    .trim()
-    .date("Data do distrato inválida (use AAAA-MM-DD).")
-    .default(DATA_REFERENCIA_OFICIAL),
+  dt_distrato: dataEfeito,
   motivo: z.string().trim().max(500, "O motivo deve ter no máximo 500 caracteres.").optional(),
 });
 
@@ -23,6 +20,7 @@ interface ContratoAtivoRow {
   identificador_unidade: string;
   nome_cliente: string;
   dt_assinatura: string;
+  dt_aprovacao: string | null;
   valor_contrato: number;
   situacao_bruta: string;
   situacao_efetiva: string;
@@ -45,7 +43,7 @@ export interface ResultadoDistrato {
 
 /**
  * Registra o distrato atômico (`BEGIN IMMEDIATE`) de um contrato efetivamente `Ativo`:
- * - Valida `dt_distrato >= dt_assinatura`.
+ * - Valida a assinatura e, quando houver, a aprovação como início de vigência.
  * - Atualiza `contrato.situacao = 'Distratado'` e `dt_distrato`.
  * - Suspende parcelas em aberto com `cancelada_distrato = 1` e `dt_cancelamento = dt_distrato` (sem DELETE).
  * - Só devolve `unidade.situacao = 'Disponível'` se não existir outro contrato vigente na mesma unidade
@@ -90,6 +88,7 @@ export function registrarDistrato(
           c.identificador_unidade,
           c.nome_cliente,
           c.dt_assinatura,
+          c.dt_aprovacao,
           c.valor_contrato,
           c.situacao_bruta,
           c.situacao_efetiva,
@@ -110,6 +109,13 @@ export function registrarDistrato(
         409,
         "CONTRATO_NAO_ELEGIVEL_DISTRATO",
         `Apenas contratos em situação 'Ativo' sem distrato prévio podem ser distratados (situação atual do contrato #${idContrato}: '${contrato.situacao_efetiva}').`
+      );
+    }
+    if (contrato.dt_aprovacao && input.dt_distrato < contrato.dt_aprovacao) {
+      throw new AppError(
+        422,
+        "DATA_DISTRATO_ANTERIOR_APROVACAO",
+        `O distrato não pode anteceder a aprovação de ${formatDateBR(contrato.dt_aprovacao)}.`
       );
     }
 

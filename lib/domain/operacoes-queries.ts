@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { plainRows } from "@/lib/db/connection";
-import { formatDateBR, formatPct, formatPerfilLabel, normalizeTextKey } from "@/lib/formatters";
+import { DATA_REFERENCIA_OFICIAL, formatDateBR, formatPct, formatPerfilLabel, normalizeTextKey } from "@/lib/formatters";
 import type { PoliticaDescontoRow } from "./alcada";
 import { listarPoliticasDesconto } from "./alcada";
 import { calcularDesconto, perfilMinimoExigidoNaData, politicaNaData } from "./desconto";
@@ -91,6 +91,7 @@ export interface ContratoAtivoItem {
   nome_cliente: string;
   cpf_cliente: string | null;
   dt_assinatura: string;
+  inicio_vigencia: string;
   preco_tabela: number;
   valor_contrato: number;
   desconto_pct: number;
@@ -277,6 +278,9 @@ export function listarFilaAprovacoes(db: DatabaseSync, usuario: UsuarioPublico) 
       podeDecidir = false;
       motivoBloqueio =
         "Segregação de funções: você registrou esta venda e não pode aprová-la nem reprová-la.";
+    } else if (dtAssinatura > DATA_REFERENCIA_OFICIAL) {
+      podeDecidir = false;
+      motivoBloqueio = "Assinatura posterior ao fim da simulação.";
     } else if (!politicaUsuario || !desconto.cabeNoTeto(alcadaUsuarioNaAssinatura)) {
       podeDecidir = false;
       motivoBloqueio = `Alçada insuficiente em ${formatDateBR(dtAssinatura)}: seu teto era ${formatPct(alcadaUsuarioNaAssinatura)}, mas o desconto solicitado é ${formatPct(descontoPct)} (exige ${exigido ? `${formatPerfilLabel(exigido.perfil)} — até ${formatPct(exigido.teto)}` : "Diretoria"}).`;
@@ -351,6 +355,7 @@ export function listarContratosAtivosParaDistrato(
           c.nome_cliente,
           c.cpf_cliente,
           c.dt_assinatura,
+          MAX(c.dt_assinatura, COALESCE(c.dt_aprovacao, c.dt_assinatura)) AS inicio_vigencia,
           c.preco_tabela,
           c.valor_contrato,
           c.desconto_pct,

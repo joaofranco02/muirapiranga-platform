@@ -1,9 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { withImmediateTransaction } from "@/lib/db/connection";
+import { dataEfeito } from "./data-efeito";
 import {
   cleanDigits,
-  DATA_REFERENCIA_OFICIAL,
   formatBRL,
   formatCPF,
   formatDateBR,
@@ -55,11 +55,7 @@ export const NovoClienteSchema = z.object({
 export const RegistrarVendaSchema = z
   .object({
     id_unidade: z.coerce.number().int().positive("Selecione uma unidade válida."),
-    dt_assinatura: z
-      .string()
-      .trim()
-      .date("Data de assinatura inválida (use AAAA-MM-DD).")
-      .default(DATA_REFERENCIA_OFICIAL),
+    dt_assinatura: dataEfeito,
     valor_contrato: z.coerce
       .number()
       .finite()

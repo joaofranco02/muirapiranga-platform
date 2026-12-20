@@ -310,6 +310,7 @@ export function OperacoesClient({
   }
 
   const podeConfirmar = podeVender && !!unidadeSelecionada && !enviandoVenda &&
+    !!dtAssinatura && dtAssinatura <= DATA_REFERENCIA_OFICIAL &&
     !!simulacao.politica && simulacao.valorValido && !simulacao.bloqueado10x &&
     (!simulacao.acimaTabela || confirmarAcimaTabela) &&
     (!idCorretor || !!corretor) &&
@@ -410,7 +411,7 @@ export function OperacoesClient({
       const res = await fetch(`/api/aprovacoes/${idContrato}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ decisao, observacao }),
+        body: JSON.stringify({ decisao, observacao, dt_decisao: DATA_REFERENCIA_OFICIAL }),
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
@@ -446,9 +447,12 @@ export function OperacoesClient({
     }
   }
 
+  const dataDistratoValida = modalDistrato && dtDistratoModal >= modalDistrato.inicio_vigencia &&
+    dtDistratoModal <= DATA_REFERENCIA_OFICIAL;
+
   async function handleConfirmarDistrato(e: React.FormEvent) {
     e.preventDefault();
-    if (!modalDistrato) return;
+    if (!modalDistrato || !dataDistratoValida || enviandoDistrato) return;
     setFeedback(null);
     setEnviandoDistrato(true);
     try {
@@ -706,6 +710,7 @@ export function OperacoesClient({
                   </label>
                   <input id="assinatura"
                     type="date"
+                    max={DATA_REFERENCIA_OFICIAL}
                     required
                     value={dtAssinatura}
                     onChange={(e) => setDtAssinatura(e.target.value)}
@@ -713,7 +718,7 @@ export function OperacoesClient({
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-600 focus:outline-none"
                   />
                   <p className="text-[11px] text-slate-500 mt-1">
-                    Padrão: 30/11/2026. Antes de 01/07/2025 os tetos eram maiores (5% / 10%).
+                    Simulação até {formatDateBR(DATA_REFERENCIA_OFICIAL)}. Antes de 01/07/2025 os tetos eram maiores (5% / 10%).
                   </p>
                 </div>
 
@@ -1279,9 +1284,8 @@ export function OperacoesClient({
                 Fila de Vendas Aguardando Aprovação ({fila.length})
               </h2>
               <p className="text-xs text-slate-600 mt-0.5">
-                Regra literal do edital: tanto para <strong>aprovar</strong> quanto para{" "}
-                <strong>reprovar</strong>, o usuário não pode ter registrado a venda e precisa ter
-                alçada vigente na data de assinatura capaz de cobrir o desconto solicitado.
+                A decisão vale em {formatDateBR(DATA_REFERENCIA_OFICIAL)}. Para aprovar ou reprovar,
+                você precisa ter alçada suficiente na assinatura e ser diferente de quem registrou a venda.
               </p>
             </div>
             <span className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 shrink-0">
@@ -1556,11 +1560,7 @@ export function OperacoesClient({
                             }
                             onClick={() => {
                               setModalDistrato(c);
-                              setDtDistratoModal(
-                                c.dt_assinatura > DATA_REFERENCIA_OFICIAL
-                                  ? c.dt_assinatura
-                                  : DATA_REFERENCIA_OFICIAL
-                              );
+                              setDtDistratoModal(DATA_REFERENCIA_OFICIAL);
                               setMotivoDistratoModal("");
                             }}
                             className="rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 disabled:opacity-40 disabled:cursor-not-allowed text-red-700 font-semibold px-3 py-1.5 text-xs transition-colors"
@@ -1655,13 +1655,15 @@ export function OperacoesClient({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1">
-                  Data Efetiva do Distrato * (mín.: {formatDateBR(modalDistrato.dt_assinatura)})
+                <label htmlFor="data-distrato" className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1">
+                  Data efetiva do distrato * ({formatDateBR(modalDistrato.inicio_vigencia)} a {formatDateBR(DATA_REFERENCIA_OFICIAL)})
                 </label>
                 <input
+                  id="data-distrato"
                   type="date"
                   required
-                  min={modalDistrato.dt_assinatura}
+                  min={modalDistrato.inicio_vigencia}
+                  max={DATA_REFERENCIA_OFICIAL}
                   value={dtDistratoModal}
                   onChange={(e) => setDtDistratoModal(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-600 focus:outline-none"
@@ -1669,10 +1671,10 @@ export function OperacoesClient({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1">
+                <label htmlFor="motivo-distrato" className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1">
                   Motivo / Observação de Auditoria
                 </label>
-                <textarea
+                <textarea id="motivo-distrato"
                   rows={2}
                   value={motivoDistratoModal}
                   onChange={(e) => setMotivoDistratoModal(e.target.value)}
@@ -1691,7 +1693,7 @@ export function OperacoesClient({
                 </button>
                 <button
                   type="submit"
-                  disabled={enviandoDistrato}
+                  disabled={enviandoDistrato || !dataDistratoValida}
                   className="rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white font-bold px-5 py-2 text-xs shadow-sm"
                 >
                   {enviandoDistrato ? "Registrando Distrato..." : "Confirmar Distrato Definitivo"}
