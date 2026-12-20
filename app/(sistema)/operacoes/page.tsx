@@ -26,10 +26,10 @@ export default async function OperacoesPage() {
   return (
     <OperacoesClient
       usuario={usuario}
-      catalogoInicial={catalogo as never}
-      clientesIniciais={clientesIniciais as never}
-      filaInicial={filaInicial as never}
-      contratosIniciais={contratosIniciais as never}
+      catalogoInicial={catalogo}
+      clientesIniciais={clientesIniciais}
+      filaInicial={filaInicial}
+      contratosIniciais={contratosIniciais}
     />
   );
 }

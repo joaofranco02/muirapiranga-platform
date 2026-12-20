@@ -73,7 +73,8 @@ export const RegistrarVendaSchema = z
       .optional()
       .transform((v) => (typeof v === "number" ? v : null)),
     modo_cliente: z.enum(["existente", "novo"]),
-    id_pessoa: z.coerce.number().int().positive().optional().nullable(),
+    id_pessoa: z.union([z.number(), z.string().regex(/^\d+$/).transform(Number)])
+      .pipe(z.number().int().positive().safe()).optional().nullable(),
     novo_cliente: NovoClienteSchema.optional().nullable(),
     confirmar_acima_tabela: z.boolean().optional().default(false),
   })
