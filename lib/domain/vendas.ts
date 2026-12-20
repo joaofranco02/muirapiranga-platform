@@ -16,7 +16,7 @@ import { calcularDesconto, centavos } from "./desconto";
 import { gravarHistoricoAuditoria } from "./auditoria";
 import type { UsuarioPublico } from "./auth";
 import { AppError } from "./errors";
-import { gerarParcelasContrato } from "./parcelas";
+import { calcularPlano, gerarParcelasContrato } from "./parcelas";
 
 export const NovoClienteSchema = z.object({
   nome: z
@@ -254,6 +254,15 @@ export function registrarVenda(
       );
     }
 
+    // Uma reserva também precisa ser aprovável sem criar parcelas inválidas.
+    const plano = {
+      forma_pagamento: input.forma_pagamento,
+      valor_contrato: valorContrato,
+      dt_assinatura: input.dt_assinatura,
+      dt_entrega_prevista: unidade.dt_entrega_prevista,
+    };
+    calcularPlano(plano);
+
     // 3. Valida corretor (apenas ativo = 1 ou venda direta NULL)
     let nomeCorretor: string | null = null;
     if (input.id_corretor !== null) {
@@ -384,13 +393,7 @@ export function registrarVenda(
 
     let qtdParcelas = 0;
     if (cabeNaAlcada) {
-      const cronograma = gerarParcelasContrato(db, {
-        id_contrato: idContrato,
-        forma_pagamento: input.forma_pagamento,
-        valor_contrato: valorContrato,
-        dt_assinatura: input.dt_assinatura,
-        dt_entrega_prevista: unidade.dt_entrega_prevista,
-      });
+      const cronograma = gerarParcelasContrato(db, { id_contrato: idContrato, ...plano });
       qtdParcelas = cronograma.qtd_parcelas;
     }
 
