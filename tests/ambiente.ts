@@ -5,6 +5,7 @@ import path from "node:path";
 import type { TestContext } from "node:test";
 import { closeWriteConnection, getDb } from "@/lib/db/connection";
 import { listarUsuariosDemo } from "@/lib/domain/auth";
+import { closeReadOnlyConnection } from "@/lib/db/connection-readonly";
 import { registrarVenda } from "@/lib/domain/vendas";
 
 export function ambiente(t: TestContext) {
@@ -12,6 +13,7 @@ export function ambiente(t: TestContext) {
   const anterior = process.env.MUIRAPIRANGA_DB_PATH;
   process.env.MUIRAPIRANGA_DB_PATH = path.join(pasta, "isolado.db");
   t.after(() => {
+    closeReadOnlyConnection();
     closeWriteConnection();
     if (anterior === undefined) delete process.env.MUIRAPIRANGA_DB_PATH;
     else process.env.MUIRAPIRANGA_DB_PATH = anterior;
