@@ -1,6 +1,6 @@
 # AGENTS.md — Memória Arquitetural e Operacional (Muirapiranga Incorporações S.A.)
 
-Este documento consolida as diretrizes arquiteturais, regras de negócio, gabaritos de conferência e restrições inegociáveis do sistema operacional e analítico da **Muirapiranga Incorporações S.A.**
+Este documento consolida as diretrizes arquiteturais, regras de negócio, referências de conferência e restrições inegociáveis do sistema operacional e analítico da **Muirapiranga Incorporações S.A.**
 
 ---
 
@@ -49,15 +49,15 @@ Este documento consolida as diretrizes arquiteturais, regras de negócio, gabari
   - Só é permitido vender unidades com `vw_unidade_canonica.situacao_efetiva === 'Disponível'` dentro de `BEGIN IMMEDIATE` (bloqueando `Vendida` — inclusive as 8 unidades inconsistentes do legado —, `Reservada`, `Permuta` e `Aguardando Aprovação` com HTTP `409`).
   - Como há 318 combinações `(id_projeto, bloco, numero)` repetidas na base, toda UI identifica unidades como `#id_unidade — Bloco · Número (Tipologia · Área m²)`.
 - **Distrato Seguro:**
-  - Permitido apenas para contratos efetivamente `'Ativo'` (`dt_distrato IS NULL`), com `dt_distrato >= dt_assinatura`.
+  - Permitido apenas para contratos efetivamente `Ativo` (`dt_distrato IS NULL`), a partir da assinatura e da aprovação, quando houver.
   - Suspende parcelas em aberto (`cancelada_distrato = 1`, `dt_cancelamento = dt_distrato`) sem apagar registros e só devolve `unidade.situacao = 'Disponível'` se não houver outro contrato vigente na mesma unidade (proteção explícita para as 6 unidades com venda dupla legada).
 - **CPF Fictício:** Nunca validar dígito verificador módulo 11 (CPFs da base possuem DV inválido propositalmente conforme edital); validar apenas 11 dígitos numéricos após limpeza.
 
 ---
 
-## 4. Gabarito Exato de Conferência das Views Canônicas (Base Seed Original)
+## 4. Referência de conferência das views canônicas na base original
 
-Sobre os **34.075 registros intactos** do seed original, as 5 Views SQL Canônicas devem produzir **exatamente**:
+Estes resultados foram apurados sobre os **34.075 registros intactos** do seed original pelas regras deste projeto. O guia define a data de referência e deixa os critérios de tratamento em aberto. Os valores servem para regressão com o cenário padrão de baixas e pagamentos descrito no README.
 
 | Dimensão / Pergunta | Indicador Canônico | Valor Exato no Seed |
 |---|---|---|
@@ -72,11 +72,11 @@ Sobre os **34.075 registros intactos** do seed original, as 5 Views SQL Canônic
 | **Parcelas & Inadimplência (`vw_parcela_canonica` — Pergunta 1, Cenário S1-A)** | Parcelas em contratos vigentes (`25.921` brutas − `15` clones `28697..28711`)* | **25.906** deduplicadas vigentes *(28.696 deduplicadas totais)* |
 | | Carteira em atraso **> 30 dias** (`dt_vencimento < '2026-10-31'`, saldo residual) | **R$ 12.373.031,36** |
 | | Quantidade de parcelas / clientes distintos em atraso > 30 dias | **431 parcelas** \| **139 clientes** |
-| | Carteira em aberto total vigente / % em atraso > 30 dias | **R$ 399.935.644,20** \| **3,09%** *(3,093756...%)* |
-| | Carteira vencida até `2026-11-30` / % concentrado > 30 dias | **R$ 13.447.349,05** \| **92,01%** *(92,0109...%)* |
+| | Carteira em aberto total vigente / % em atraso > 30 dias | **R$ 399.935.644,20** \| **3,09%** *(3,093755...%)* |
+| | Carteira vencida até `2026-11-30` (565 parcelas) / % concentrado > 30 dias | **R$ 13.447.214,30** \| **92,01%** *(92,011855...%)* |
 | **Auditoria de Alçada (`vw_contrato_canonico` — Pergunta 3)** | Contratos fechados acima da alçada sem aprovação válida | **31 contratos** *(18 sem aprovador + 4 autoaprovados + 9 aprovador sem alçada)* |
 | | Desconto total concedido nos 31 contratos irregulares | **R$ 1.094.007,90** |
-| | Excedente sobre a maior alçada válida envolvida / sobre o registrador | **R$ 306.718,48** *(maior alçada válida)* \| **R$ 533.626,58** *(registrador)* |
+| | Excedente sobre o maior teto dos participantes distintos / sobre o registrador | **R$ 306.718,48** *(maior teto)* \| **R$ 533.626,58** *(registrador)* |
 | | Contratos com erro de escala `10x` isolados (`#181, #307, #744`) | **3 contratos** |
 
 *\*Nota técnica de reconciliação de contagem:* Na base `seed`, os 1.405 contratos vigentes possuem `25.921` linhas brutas em `parcela` (`14.819` pagas integrais + `11.025` abertas normais + `43` parciais + `20` com data sem valor + `14` com valor sem data = `25.921`; o número `25.930` citado em rascunho anterior decorria de soma manual com `14.828` na linha 1 da Tabela 6.1 do Relatório 01, cujo rodapé já registrava o total real SQL `25.921`). Após deduplicar os `15` clones (`28697..28711`), restam `25.906` parcelas vigentes limpas deduplicadas (e `28.696` parcelas totais deduplicadas).
