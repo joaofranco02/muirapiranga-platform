@@ -41,17 +41,32 @@ describe("Painel analítico", () => {
     const padrao = resumirCarteira(dados.carteira, false);
     assert.equal(padrao.projetos.length, 14);
     assert.equal(padrao.atraso, 12373031.36);
-    // Soma independente das parcelas originais em centavos, sem os 15 clones do seed.
-    // O valor de referência divergente e a conciliação estão no README.
+    // Reconcilia em centavos diretamente nas tabelas originais. No seed, todos os clones estão em aberto.
     const fonte = new DatabaseSync(alvo, { readOnly: true });
     try {
       const soma = fonte.prepare(`
-        SELECT SUM(MAX(ROUND(p.valor_parcela * 100) - ROUND(COALESCE(p.valor_pago, 0) * 100), 0)) AS centavos
-        FROM parcela p JOIN vw_contrato_canonico c USING (id_contrato)
-        WHERE c.venda_vigente = 1 AND p.id_parcela < 28697
-          AND p.dt_vencimento <= '2026-11-30'
-          AND NOT (p.dt_pagamento IS NOT NULL AND p.valor_pago IS NULL)
+        WITH unicas AS (
+          SELECT MIN(id_parcela) AS id_parcela FROM parcela
+          GROUP BY id_contrato, tipo, numero
+        ), saldos AS (
+          SELECT MAX(ROUND(p.valor_parcela * 100) - ROUND(COALESCE(p.valor_pago, 0) * 100), 0) AS saldo
+          FROM unicas JOIN parcela p USING (id_parcela) JOIN contrato c USING (id_contrato)
+          WHERE LOWER(TRIM(c.situacao)) IN ('ativo', 'quitado') AND c.dt_distrato IS NULL
+            AND p.dt_vencimento <= '2026-11-30'
+            AND NOT (p.dt_pagamento IS NOT NULL AND p.valor_pago IS NULL)
+        )
+        SELECT SUM(saldo) AS centavos, COUNT(*) AS quantidade FROM saldos WHERE saldo > 0
       `).get();
+      assert.equal(soma?.quantidade, 565);
+      const limite = fonte.prepare(`SELECT dias_atraso_ref AS dias, em_atraso_gt30 AS atraso
+        FROM vw_parcela_canonica WHERE id_parcela = 28453`).get();
+      assert.equal(limite?.dias, 30);
+      assert.equal(limite?.atraso, 0);
+      const clones = fonte.prepare(`SELECT id_parcela FROM parcela WHERE id_parcela NOT IN (
+        SELECT MIN(id_parcela) FROM parcela GROUP BY id_contrato, tipo, numero
+      )`).all();
+      assert.equal(clones.length, 15);
+      assert.ok(padrao.parcelas.every((p) => !clones.some((c) => c.id_parcela === p.id)));
       assert.equal(soma?.centavos, 1344721430);
       assert.equal(Math.round(padrao.vencida * 100), soma?.centavos);
       assert.equal((100 * padrao.atraso / padrao.vencida).toFixed(2), "92.01");
@@ -62,7 +77,7 @@ describe("Painel analítico", () => {
     assert.equal(padrao.clientes, 139);
     assert.equal(padrao.projetos.reduce((s, p) => s + p.clientes, 0), 140);
     assert.equal(padrao.parcelas.length, 431);
-    assert.ok(padrao.parcelas.every((p) => p.dias > 30 && p.id !== 28453 && p.id < 28697));
+    assert.ok(padrao.parcelas.every((p) => p.dias > 30 && p.id !== 28453));
     assert.equal(padrao.projetos[0].nome, "Residencial Mirabel");
     assert.equal(padrao.projetos[0].atraso, 2597716.87);
     assert.deepEqual(padrao.tipos[0], { nome: "Entrada", valor: 7827553.74 });

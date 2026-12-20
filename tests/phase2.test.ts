@@ -120,7 +120,7 @@ describe("Fase 2 — Núcleo Operacional, Views Canônicas, RBAC e Integridade (
     assert.ok(db);
   });
 
-  it("2. Paridade exata das 5 Views SQL Canônicas com todos os números do gabarito oficial", () => {
+  it("2. Paridade das cinco views com os resultados de referência do seed", () => {
     const ro = getReadOnlyDb();
 
     // View 1: vw_projeto_canonico
