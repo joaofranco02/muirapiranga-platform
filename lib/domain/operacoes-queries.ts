@@ -2,7 +2,8 @@ import type { DatabaseSync } from "node:sqlite";
 import { plainRows } from "@/lib/db/connection";
 import { formatDateBR, formatPct, formatPerfilLabel, normalizeTextKey } from "@/lib/formatters";
 import type { PoliticaDescontoRow } from "./alcada";
-import { listarPoliticasDesconto, obterAlcadaNaData, perfilMinimoExigidoNaData } from "./alcada";
+import { listarPoliticasDesconto } from "./alcada";
+import { calcularDesconto, perfilMinimoExigidoNaData, politicaNaData } from "./desconto";
 import type { UsuarioPublico } from "./auth";
 
 export interface ProjetoCatalogo {
@@ -256,17 +257,15 @@ export function listarFilaAprovacoes(db: DatabaseSync, usuario: UsuarioPublico) 
     .all());
 
   const perfilAutorizadoRota = ["gerente_comercial", "diretoria"].includes(usuario.perfil);
+  const politicas = listarPoliticasDesconto(db);
 
   return rows.map((r) => {
-    const dtAssinatura = String(r.dt_assinatura);
-    const precoTabela = Number(r.preco_tabela);
-    const valorContrato = Number(r.valor_contrato);
-    const descontoPctRaw = ((precoTabela - valorContrato) / precoTabela) * 100.0;
-    const descontoPct = Number(r.desconto_pct);
-
-    const politicaUsuario = obterAlcadaNaData(db, usuario.perfil, dtAssinatura);
-    const alcadaUsuarioNaAssinatura = politicaUsuario ? Number(politicaUsuario.desconto_max_pct) : 0;
-    const exigido = perfilMinimoExigidoNaData(db, descontoPctRaw, dtAssinatura);
+    const dtAssinatura = r.dt_assinatura;
+    const desconto = calcularDesconto(r.preco_tabela, r.valor_contrato);
+    const descontoPct = r.desconto_pct;
+    const politicaUsuario = politicaNaData(politicas, usuario.perfil, dtAssinatura);
+    const alcadaUsuarioNaAssinatura = politicaUsuario?.desconto_max_pct ?? 0;
+    const exigido = perfilMinimoExigidoNaData(politicas, desconto, dtAssinatura);
 
     let podeDecidir = true;
     let motivoBloqueio: string | null = null;
@@ -278,16 +277,16 @@ export function listarFilaAprovacoes(db: DatabaseSync, usuario: UsuarioPublico) 
       podeDecidir = false;
       motivoBloqueio =
         "Segregação de funções: você registrou esta venda e não pode aprová-la nem reprová-la.";
-    } else if (alcadaUsuarioNaAssinatura + 1e-9 < descontoPctRaw) {
+    } else if (!politicaUsuario || !desconto.cabeNoTeto(alcadaUsuarioNaAssinatura)) {
       podeDecidir = false;
-      motivoBloqueio = `Alçada insuficiente em ${formatDateBR(dtAssinatura)}: seu teto era ${formatPct(alcadaUsuarioNaAssinatura)}, mas o desconto solicitado é ${formatPct(descontoPct)} (exige ${exigido ? `${formatPerfilLabel(exigido.perfil)} — até ${formatPct(exigido.teto_pct)}` : "Diretoria"}).`;
+      motivoBloqueio = `Alçada insuficiente em ${formatDateBR(dtAssinatura)}: seu teto era ${formatPct(alcadaUsuarioNaAssinatura)}, mas o desconto solicitado é ${formatPct(descontoPct)} (exige ${exigido ? `${formatPerfilLabel(exigido.perfil)} — até ${formatPct(exigido.teto)}` : "Diretoria"}).`;
     }
 
     return {
       ...r,
       alcada_usuario_na_assinatura_pct: alcadaUsuarioNaAssinatura,
       perfil_exigido: exigido ? exigido.perfil : "diretoria",
-      alcada_exigida_teto_pct: exigido ? exigido.teto_pct : 100,
+      alcada_exigida_teto_pct: exigido?.teto ?? 100,
       pode_decidir: podeDecidir,
       motivo_bloqueio: motivoBloqueio,
     };

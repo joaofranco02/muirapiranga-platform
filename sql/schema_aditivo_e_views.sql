@@ -317,7 +317,8 @@ base_contrato AS MATERIALIZED (
             WHEN c.aprovado_por IS NOT NULL THEN COALESCE(pd_apr.desconto_max_pct, 0.0)
             ELSE NULL
         END AS alcada_aprovador_pct,
-        ((u.preco_tabela - c.valor_contrato) / u.preco_tabela) * 100.0 AS desconto_pct_raw
+        CAST(ROUND(u.preco_tabela * 100) AS INTEGER) AS tabela_centavos,
+        CAST(ROUND(c.valor_contrato * 100) AS INTEGER) AS contrato_centavos
     FROM contrato c
     JOIN unidade u ON u.id_unidade = c.id_unidade
     JOIN projeto pr ON pr.id_projeto = u.id_projeto
@@ -365,6 +366,36 @@ classificado AS MATERIALIZED (
             END
         ) AS maior_alcada_valida_pct
     FROM base_contrato bc
+),
+limites AS (
+    SELECT c.*,
+        (tabela_centavos - contrato_centavos) * 10000 AS desconto_escalado,
+        tabela_centavos * CAST(ROUND(alcada_registrador_pct * 100) AS INTEGER) AS limite_reg,
+        tabela_centavos * CAST(ROUND(COALESCE(alcada_aprovador_pct, 0) * 100) AS INTEGER) AS limite_apr,
+        tabela_centavos * CAST(ROUND(maior_alcada_valida_pct * 100) AS INTEGER) AS limite_maior
+    FROM classificado c
+),
+decisao AS (
+    SELECT l.*,
+        CASE
+            WHEN situacao_efetiva = 'Aguardando Aprovação' THEN 'AGUARDANDO_APROVACAO'
+            WHEN situacao_efetiva = 'Reprovado' THEN 'REPROVADO'
+            WHEN desconto_escalado < 0 THEN 'ERRO_ESCALA_OU_AGIO'
+            WHEN desconto_escalado <= limite_reg THEN 'DENTRO_ALCADA_REGISTRADOR'
+            WHEN aprovado_por IS NULL THEN 'IRREGULAR_SEM_APROVADOR'
+            WHEN aprovado_por = registrado_por THEN 'IRREGULAR_AUTOAPROVACAO'
+            WHEN desconto_escalado > limite_apr THEN 'IRREGULAR_APROVADOR_SEM_ALCADA'
+            ELSE 'APROVACAO_VALIDA'
+        END AS conformidade_alcada
+    FROM limites l
+),
+auditado AS (
+    SELECT d.*,
+        CASE WHEN situacao_efetiva IN ('Ativo', 'Quitado', 'Distratado')
+             AND conformidade_alcada IN (
+               'IRREGULAR_SEM_APROVADOR', 'IRREGULAR_AUTOAPROVACAO', 'IRREGULAR_APROVADOR_SEM_ALCADA'
+             ) THEN 1 ELSE 0 END AS eh_irregular_alcada
+    FROM decisao d
 )
 SELECT
     cl.id_contrato,
@@ -410,59 +441,22 @@ SELECT
     CASE WHEN cl.situacao_norm = 'Ativo' AND cl.dt_distrato IS NOT NULL THEN 1 ELSE 0 END AS flag_contradicao_ativo_dt_distrato,
     CASE WHEN cl.situacao_norm = 'Distratado' AND cl.dt_distrato IS NULL THEN 1 ELSE 0 END AS flag_distratado_sem_data,
     CASE WHEN cl.valor_contrato > cl.preco_tabela * 2.0 THEN 1 ELSE 0 END AS flag_erro_escala_10x,
-    ROUND(cl.preco_tabela - cl.valor_contrato, 2) AS desconto_rs_bruto,
-    CASE
-        WHEN cl.preco_tabela > cl.valor_contrato THEN ROUND(cl.preco_tabela - cl.valor_contrato, 2)
-        ELSE 0.0
-    END AS desconto_rs,
-    ROUND(cl.desconto_pct_raw, 4) AS desconto_pct,
+    cl.desconto_escalado / 1000000.0 AS desconto_rs_bruto,
+    MAX(cl.desconto_escalado, 0) / 1000000.0 AS desconto_rs,
+    ROUND(cl.desconto_escalado / (100.0 * cl.tabela_centavos), 4) AS desconto_pct,
     cl.alcada_registrador_pct,
     cl.alcada_aprovador_pct,
     cl.maior_alcada_valida_pct,
-    CASE
-        WHEN cl.situacao_efetiva = 'Aguardando Aprovação' THEN 'AGUARDANDO_APROVACAO'
-        WHEN cl.situacao_efetiva = 'Reprovado' THEN 'REPROVADO'
-        WHEN cl.valor_contrato > cl.preco_tabela THEN 'ERRO_ESCALA_OU_AGIO'
-        WHEN cl.desconto_pct_raw <= cl.alcada_registrador_pct THEN 'DENTRO_ALCADA_REGISTRADOR'
-        WHEN cl.aprovado_por IS NULL THEN 'IRREGULAR_SEM_APROVADOR'
-        WHEN cl.aprovado_por = cl.registrado_por THEN 'IRREGULAR_AUTOAPROVACAO'
-        WHEN COALESCE(cl.alcada_aprovador_pct, 0.0) < cl.desconto_pct_raw THEN 'IRREGULAR_APROVADOR_SEM_ALCADA'
-        ELSE 'APROVACAO_VALIDA'
-    END AS conformidade_alcada,
-    CASE
-        WHEN cl.situacao_efetiva IN ('Ativo', 'Quitado', 'Distratado')
-         AND cl.desconto_pct_raw > cl.alcada_registrador_pct
-         AND (
-              cl.aprovado_por IS NULL
-              OR cl.aprovado_por = cl.registrado_por
-              OR COALESCE(cl.alcada_aprovador_pct, 0.0) < cl.desconto_pct_raw
-         )
-        THEN 1
-        ELSE 0
-    END AS eh_irregular_alcada,
-    CASE
-        WHEN cl.situacao_efetiva IN ('Ativo', 'Quitado', 'Distratado')
-         AND cl.desconto_pct_raw > cl.alcada_registrador_pct
-         AND (
-              cl.aprovado_por IS NULL
-              OR cl.aprovado_por = cl.registrado_por
-              OR COALESCE(cl.alcada_aprovador_pct, 0.0) < cl.desconto_pct_raw
-         )
-        THEN (cl.preco_tabela - cl.valor_contrato) - (cl.preco_tabela * cl.alcada_registrador_pct / 100.0)
-        ELSE 0.0
-    END AS desconto_excedente_registrador_rs,
-    CASE
-        WHEN cl.situacao_efetiva IN ('Ativo', 'Quitado', 'Distratado')
-         AND cl.desconto_pct_raw > cl.alcada_registrador_pct
-         AND (
-              cl.aprovado_por IS NULL
-              OR cl.aprovado_por = cl.registrado_por
-              OR COALESCE(cl.alcada_aprovador_pct, 0.0) < cl.desconto_pct_raw
-         )
-        THEN (cl.preco_tabela - cl.valor_contrato) - (cl.preco_tabela * cl.maior_alcada_valida_pct / 100.0)
-        ELSE 0.0
-    END AS desconto_excedente_maior_alcada_valida_rs
-FROM classificado cl;
+    cl.conformidade_alcada,
+    cl.eh_irregular_alcada,
+    -- Centavos × 10.000. Conservar as frações até somar o grupo.
+    CASE WHEN cl.eh_irregular_alcada = 1
+         THEN (cl.desconto_escalado - cl.limite_reg) / 1000000.0
+         ELSE 0.0 END AS desconto_excedente_registrador_rs,
+    CASE WHEN cl.eh_irregular_alcada = 1
+         THEN (cl.desconto_escalado - cl.limite_maior) / 1000000.0
+         ELSE 0.0 END AS desconto_excedente_maior_alcada_valida_rs
+FROM auditado cl;
 
 -- ============================================================================
 -- VIEW 4: vw_unidade_canonica

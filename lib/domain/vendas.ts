@@ -12,6 +12,7 @@ import {
   normalizeTextKey,
 } from "@/lib/formatters";
 import { obterAlcadaNaData } from "./alcada";
+import { calcularDesconto, centavos } from "./desconto";
 import { gravarHistoricoAuditoria } from "./auditoria";
 import type { UsuarioPublico } from "./auth";
 import { AppError } from "./errors";
@@ -62,7 +63,8 @@ export const RegistrarVendaSchema = z
     valor_contrato: z.coerce
       .number()
       .finite()
-      .min(0.01, "O valor do contrato deve ser de pelo menos um centavo."),
+      .min(0.01, "O valor do contrato deve ser de pelo menos um centavo.")
+      .refine((valor) => Number.isSafeInteger(centavos(valor)), "Valor fora da faixa permitida."),
     forma_pagamento: z.enum([
       "À vista",
       "Financiamento bancário",
@@ -207,7 +209,7 @@ export function registrarVenda(
   }
 
   const input = parsed.data;
-  const valorContrato = Math.round((input.valor_contrato + Number.EPSILON) * 100) / 100;
+  const valorContrato = centavos(input.valor_contrato) / 100;
 
   return withImmediateTransaction((db) => {
     // 1. Verifica disponibilidade estrita via vw_unidade_canonica dentro de BEGIN IMMEDIATE
@@ -242,6 +244,10 @@ export function registrarVenda(
         "VALOR_ABSURDO_10X",
         `Bloqueio preventivo contra erro de digitação (escala 10x): o valor informado (${formatBRL(valorContrato)}) ultrapassa 2x o preço de tabela da unidade (${formatBRL(unidade.preco_tabela)}).`
       );
+    }
+
+    if (valorContrato !== input.valor_contrato) {
+      throw new AppError(422, "CENTAVOS_INVALIDOS", "Informe o valor com até duas casas decimais.");
     }
 
     if (valorContrato > unidade.preco_tabela && !input.confirmar_acima_tabela) {
@@ -337,14 +343,9 @@ export function registrarVenda(
     }
 
     const alcadaMaxPct = Number(politica.desconto_max_pct);
-    const descontoRs =
-      unidade.preco_tabela > valorContrato
-        ? Math.round((unidade.preco_tabela - valorContrato + Number.EPSILON) * 100) / 100
-        : 0;
-    const descontoPctRaw = ((unidade.preco_tabela - valorContrato) / unidade.preco_tabela) * 100.0;
-    const descontoPct = Math.round((descontoPctRaw + Number.EPSILON) * 10000) / 10000;
-
-    const cabeNaAlcada = descontoPctRaw <= alcadaMaxPct + 1e-9;
+    const desconto = calcularDesconto(unidade.preco_tabela, valorContrato);
+    const cabeNaAlcada = desconto.cabeNoTeto(alcadaMaxPct);
+    const { reais: descontoRs, percentual: descontoPct } = desconto;
     const situacaoContrato: "Ativo" | "Aguardando Aprovação" = cabeNaAlcada
       ? "Ativo"
       : "Aguardando Aprovação";

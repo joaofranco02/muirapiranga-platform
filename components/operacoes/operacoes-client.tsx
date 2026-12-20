@@ -20,7 +20,7 @@ import {
   X,
 } from "lucide-react";
 import type { UsuarioPublico } from "@/lib/domain/auth";
-import type { PoliticaDescontoRow } from "@/lib/domain/alcada";
+import { calcularDesconto, centavos, perfilMinimoExigidoNaData, politicaNaData, valorNoTeto } from "@/lib/domain/desconto";
 import {
   cleanDigits,
   DATA_REFERENCIA_OFICIAL,
@@ -56,40 +56,6 @@ const UFS_BR = [
   "AC","AL","AM","AP","BA","CE","DF","ES","GO","MA","MG","MS","MT",
   "PA","PB","PE","PI","PR","RJ","RN","RO","RR","RS","SC","SE","SP","TO",
 ];
-
-function calcularAlcadaLocal(
-  politicas: PoliticaDescontoRow[],
-  perfil: string,
-  dtAssinatura: string
-): PoliticaDescontoRow | null {
-  const candidatas = politicas
-    .filter(
-      (p) =>
-        p.perfil === perfil &&
-        p.vigencia_inicio <= dtAssinatura &&
-        (p.vigencia_fim === null || dtAssinatura <= p.vigencia_fim)
-    )
-    .sort((a, b) => b.vigencia_inicio.localeCompare(a.vigencia_inicio));
-  return candidatas[0] ?? null;
-}
-
-function calcularPerfilExigidoLocal(
-  politicas: PoliticaDescontoRow[],
-  descontoPct: number,
-  dtAssinatura: string
-): { perfil: string; teto: number } | null {
-  const candidatas = politicas
-    .filter(
-      (p) =>
-        p.vigencia_inicio <= dtAssinatura &&
-        (p.vigencia_fim === null || dtAssinatura <= p.vigencia_fim) &&
-        p.desconto_max_pct >= descontoPct - 1e-9
-    )
-    .sort((a, b) => a.desconto_max_pct - b.desconto_max_pct);
-  return candidatas[0]
-    ? { perfil: candidatas[0].perfil, teto: candidatas[0].desconto_max_pct }
-    : null;
-}
 
 export function OperacoesClient({
   usuario,
@@ -289,7 +255,7 @@ export function OperacoesClient({
 
   // Simulador em tempo real (alçada temporal + desconto + proteção 10x)
   const simulacao = useMemo(() => {
-    const politica = calcularAlcadaLocal(
+    const politica = politicaNaData(
       catalogo.politicas_desconto,
       usuario.perfil,
       dtAssinatura || DATA_REFERENCIA_OFICIAL
@@ -297,7 +263,8 @@ export function OperacoesClient({
     const alcadaMaxPct = politica ? politica.desconto_max_pct : 0;
     const precoTabela = unidadeSelecionada?.preco_tabela ?? 0;
     const valorNum = Number(valorContratoStr.replace(",", "."));
-    const valorValido = Number.isFinite(valorNum) && valorNum > 0;
+    const valorValido = Number.isSafeInteger(centavos(valorNum)) && valorNum >= 0.01 &&
+      centavos(valorNum) / 100 === valorNum;
 
     if (!unidadeSelecionada || !valorValido || precoTabela <= 0) {
       return {
@@ -316,15 +283,10 @@ export function OperacoesClient({
 
     const acimaTabela = valorNum > precoTabela;
     const bloqueado10x = valorNum > precoTabela * 2;
-    const descontoRs = acimaTabela ? 0 : precoTabela - valorNum;
-    const descontoPct = ((precoTabela - valorNum) / precoTabela) * 100.0;
-    const cabeNaAlcada = descontoPct <= alcadaMaxPct + 1e-9;
+    const desconto = calcularDesconto(precoTabela, valorNum);
+    const cabeNaAlcada = !!politica && desconto.cabeNoTeto(alcadaMaxPct);
     const perfilAprovadorExigido = !cabeNaAlcada
-      ? calcularPerfilExigidoLocal(
-          catalogo.politicas_desconto,
-          descontoPct,
-          dtAssinatura || DATA_REFERENCIA_OFICIAL
-        )
+      ? perfilMinimoExigidoNaData(catalogo.politicas_desconto, desconto, dtAssinatura)
       : null;
 
     return {
@@ -332,8 +294,8 @@ export function OperacoesClient({
       alcadaMaxPct,
       valorValido: true,
       valorNum,
-      descontoRs,
-      descontoPct,
+      descontoRs: desconto.reais,
+      descontoPct: desconto.percentual,
       acimaTabela,
       bloqueado10x,
       cabeNaAlcada,
@@ -343,21 +305,12 @@ export function OperacoesClient({
 
   function aplicarDescontoPreset(pct: number) {
     if (!unidadeSelecionada) return;
-    if (pct <= 0) {
-      setValorContratoStr(unidadeSelecionada.preco_tabela.toFixed(2));
-      setConfirmarAcimaTabela(false);
-      return;
-    }
-    // Arredonda para cima no centavo para nunca estourar o teto de alçada por fração de centavo
-    const centavos = Math.ceil(
-      Math.round(unidadeSelecionada.preco_tabela * (100 - pct) * 10000) / 10000
-    );
-    setValorContratoStr((centavos / 100).toFixed(2));
+    setValorContratoStr(valorNoTeto(unidadeSelecionada.preco_tabela, pct).toFixed(2));
     setConfirmarAcimaTabela(false);
   }
 
   const podeConfirmar = podeVender && !!unidadeSelecionada && !enviandoVenda &&
-    simulacao.valorValido && !simulacao.bloqueado10x &&
+    !!simulacao.politica && simulacao.valorValido && !simulacao.bloqueado10x &&
     (!simulacao.acimaTabela || confirmarAcimaTabela) &&
     (!idCorretor || !!corretor) &&
     (modoCliente === "novo" ? novoNome.trim().length >= 3 : !!busca.comprador);

@@ -7,6 +7,7 @@ import {
   formatPct,
 } from "@/lib/formatters";
 import { obterAlcadaNaData } from "./alcada";
+import { calcularDesconto } from "./desconto";
 import { gravarHistoricoAuditoria } from "./auditoria";
 import type { UsuarioPublico } from "./auth";
 import { AppError } from "./errors";
@@ -133,13 +134,12 @@ export function processarDecisaoAprovacao(
     }
 
     // Regra (b): Alçada vigente na dt_assinatura suficiente para cobrir o desconto (vale para aprovar E reprovar)
-    const descontoPctRaw =
-      ((contrato.preco_tabela - contrato.valor_contrato) / contrato.preco_tabela) * 100.0;
-    const descontoPct = Math.round((descontoPctRaw + Number.EPSILON) * 10000) / 10000;
+    const desconto = calcularDesconto(contrato.preco_tabela, contrato.valor_contrato);
+    const descontoPct = desconto.percentual;
     const politicaUsuario = obterAlcadaNaData(db, usuario.perfil, contrato.dt_assinatura);
     const alcadaUsuarioPct = politicaUsuario ? Number(politicaUsuario.desconto_max_pct) : 0;
 
-    if (alcadaUsuarioPct + 1e-9 < descontoPctRaw) {
+    if (!politicaUsuario || !desconto.cabeNoTeto(alcadaUsuarioPct)) {
       throw new AppError(
         403,
         "ALCADA_INSUFICIENTE",
