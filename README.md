@@ -77,6 +77,18 @@ Após o início normal, entre com um perfil ativo e abra [Assistente](http://loc
 
 Os valores acima documentam uma execução sobre a base inicial. O assistente lê o SQLite operacional em cada pergunta. Vendas e distratos posteriores podem mudar os resultados. Cada resposta quantitativa informa referência, filtros, premissas, total de linhas e eventual truncamento. **Ver evidências → SQL e parâmetros** apresenta a instrução executada e os valores para vincular aos marcadores `?` na ordem exibida. Para reproduzir, use a mesma versão dos dados e das views. Saldos e preços são somados em centavos. Os excedentes de alçada usam a regra de arredondamento do painel.
 
+### Fase 3.2.1 · filtros e continuações
+
+| Experimente | O que verificar |
+| --- | --- |
+| Quanto somam as vendas sem corretor em 2025? | No seed são 13 contratos, R$ 7.910.257,92. Continue com “E com corretor?” para ver os outros 499. |
+| Quais empreendimentos venderam menos em 2026? | Responda “Por quantidade” ou “Por valor”. Confira a ordenação crescente e o período mantido. |
+| Quanto temos a receber até dezembro de 2026? | “Inclua os vencidos” soma R$ 20.737.357,26. “Só a vencer” soma R$ 7.290.142,96 na mesma base. |
+| Quantos compradores adquiriram exatamente três unidades? | O total é de 12 pessoas reconciliadas. A quantidade de imóveis é uma condição da consulta. |
+| Qual a situação do imóvel #202? | A venda vigente prevalece sobre a disponibilidade registrada no legado. O texto e a tabela mostram Vendida. |
+
+“Durante” fecha o período solicitado. Nas vendas, “desde” vai até a referência e “até” inclui o histórico anterior. A cidade é a do empreendimento. É possível combinar situações de estoque. Para consultar um período de vendas, prefira pedir os imóveis vendidos ou os contratos assinados. O [guia técnico](docs/assistente.md) detalha essas escolhas, os critérios de alçada e os limites de interpretação.
+
 ### Interpretação, segurança e limites
 
 - O [interpretador](lib/assistente/interpretar.ts) usa regras locais, o catálogo de projetos e um [plano validado com Zod](lib/assistente/contratos.ts). O [servidor](app/api/assistente/route.ts) recebe somente a pergunta e, opcionalmente, o plano anterior. O [gerador de consultas](lib/assistente/consultas.ts) escolhe campos, agregações, filtros e ordenação a partir de listas fechadas. Os valores são parametrizados.
@@ -96,6 +108,8 @@ Os valores acima documentam uma execução sobre a base inicial. O assistente l�
 | `node --test qa/concorrencia.mjs` | Após o build, inicia dois servidores locais com a mesma cópia descartável e testa as tentativas simultâneas e as datas por HTTP. |
 | `node --test qa/vendas.mjs` | Após o build, usa Chrome ou Chromium e outra cópia descartável para conferir bloqueios, respostas atrasadas, vendas e auditoria. |
 | `node --test qa/assistente.mjs` | Após o build, testa em navegador a consulta, as evidências, a continuidade, a largura de 360 px, a ausência de gravações e a recuperação de falha. |
+| `node --import tsx --test tests/assistente-filtros.test.ts` | Compara as interpretações e consultas de leitura com cálculos independentes no SQLite. |
+| `node --test qa/ciclo-assistente.mjs` | Após o build, valida no Chrome o ciclo da unidade, as vendas e a carteira no painel e no assistente. |
 | `pnpm reset-db` | Restaura a base de trabalho a partir do original. **Encerre o servidor antes. As operações locais serão perdidas.** |
 
 Para o teste de navegador, use Playwright já disponível ou instale-o apenas em `qa` com `npm install --prefix qa --no-save --package-lock=false playwright`. Para instalar o navegador, use `npm exec --prefix qa -- playwright install chromium`. Outra opção é definir `QA_CHROMIUM` com o caminho do executável local. Os testes HTTP e de navegador escolhem portas livres em 127.0.0.1.
