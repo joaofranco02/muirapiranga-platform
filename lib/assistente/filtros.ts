@@ -2,7 +2,7 @@ import { z } from "zod";
 import { DATA_REFERENCIA_OFICIAL, normalizeTextKey } from "@/lib/formatters";
 import { tipologias, type Plano, type Projeto } from "./contratos";
 
-const meses = ["janeiro", "fevereiro", "marco", "abril", "maio", "junho", "julho",
+export const meses = ["janeiro", "fevereiro", "marco", "abril", "maio", "junho", "julho",
   "agosto", "setembro", "outubro", "novembro", "dezembro"];
 
 export class Esclarecer extends Error {}
@@ -65,7 +65,7 @@ function intervalo(inicio: string, fim: string, q: string, carteira: boolean) {
 }
 
 export function lerPeriodo(q: string, carteira: boolean, anterior?: Plano["periodo"]): Plano["periodo"] {
-  q = q.replace(/\b(?:ate|desde|a partir de) \d+ dias?\b|desde o inicio|(?:menor|maior) ate [oa] (?:menor|maior)/g, "");
+  q = q.replace(/\b(?:ate|desde|a partir de) \w+ dias?\b|desde o inicio|(?:menor|maior) ate [oa] (?:menor|maior)/g, "");
   if (/\b(?:antes de|depois de|apos|anterior a|posterior a)\b|\d+\/\d{1,2}(?![\d/])|\b\d{4}-\d{1,2}(?![\d-])/.test(q)) {
     throw new Esclarecer("Confirme as datas inclusivas de início e fim com dia, mês e ano.");
   }
@@ -86,7 +86,7 @@ export function lerPeriodo(q: string, carteira: boolean, anterior?: Plano["perio
       }
       return faixa(datas[0], datas[1]);
     }
-    if (carteira && !/vencimento|vencem|venceram|vencendo|receber ate|a vencer/.test(q)) {
+    if (carteira && !vencimentos(q) && !/vencimento|vencem|venceram|vencendo|receber ate|aberto ate/.test(q)) {
       if (datas[0] === DATA_REFERENCIA_OFICIAL) return;
       throw new Esclarecer("A posição da carteira está fixada em 30/11/2026. Quer filtrar pela data de vencimento?");
     }
@@ -142,18 +142,6 @@ export function localizar(q: string, catalogo: Projeto[]): number[] | undefined 
     const locais = cidades.map((p) => p.id);
     ids = ids.length ? ids.filter((id) => locais.includes(id)) : locais;
     if (!ids.length) throw new Esclarecer("O projeto e a localização informados não coincidem. Qual filtro devo usar?");
-  }
-  const locais = [...nomes.map((p) => p.nome), ...cidades.flatMap((p) => [p.cidade, p.uf]).filter(contem)]
-    .map(normalizeTextKey);
-  for (const m of q.matchAll(/\b(?:no|na|em) ([a-z]+)\b/g)) {
-    const palavra = m[1];
-    if (meses.includes(palavra) || locais.some((local) => local.split(" ").includes(palavra))) continue;
-    if (!/^(aberto|permuta|comparacao|maximo|atraso|mora|estoque|carteira|total|conjunto|numero|valor|quantidade|painel|consolidado|mais|menos|vendas?|contratos?|parcelas?|que|todo|toda|cada|qual|reais|ano|mes|periodo|primeiro|segundo|terceiro|quarto|cenario|projeto|empreendimento|cidade|municipio|dia|dinheiro|situacao|aprovacao|assinatura|data|historico|unidades?|percentual|base|minimo|fila|ordem|casas?|lojas?|salas?|coberturas?)$/.test(palavra)) {
-      throw new Esclarecer("Confira o local ou o filtro. Informe um projeto ou uma cidade do catálogo.");
-    }
-  }
-  if (!ids.length && /\b(?:projeto|empreendimento) (?!com\b|e\b|tem\b|teve\b|mais\b|menos\b|que\b|por\b|da\b|soma\b|em\b|no\b|na\b|de\b|das\b|do\b|faz\b|possui\b|lidera\b|registrou\b|vendeu\b)[a-z]/.test(q)) {
-    throw new Esclarecer("Não reconheci o empreendimento. Informe o nome completo ou o código do projeto.");
   }
   if (ids.length) return ids;
   if (/\b(todos os projetos|todos os empreendimentos|geral|sem filtro de projeto|toda a carteira)\b/.test(q)) return [];

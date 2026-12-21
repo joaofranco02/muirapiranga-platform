@@ -1,13 +1,19 @@
 import { estados, MAX_LINHAS, type Plano } from "./contratos";
 import { Esclarecer } from "./filtros";
 
-const numeros = ["zero", "um", "dois", "tres", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez",
+export const numeros = ["zero", "um", "dois", "tres", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez",
   "onze", "doze", "treze", "quatorze", "quinze", "dezesseis", "dezessete", "dezoito", "dezenove", "vinte"];
 
 // Consumir os qualificadores antes de identificar uma dimensão ou um limite de linhas.
 export function recortes(q: string, compradores: boolean) {
   let vinculo: Plano["vinculo"];
-  const vinculos = /\b(sem|com|nao (?:tem|possuem?|possui|tiveram|ha)|nao estao (?:ligad[ao]s|vinculad[ao]s) a) (?:um |nenhum |vinculo (?:de |com )?|intermediacao de )?corretor(?:es)?\b(?! #?\d)/g;
+  if (/\bcorretor(?:es)? (?:ativ[oa]s?|inativ[oa]s?)\b/.test(q)) {
+    throw new Esclarecer("O status cadastral do corretor não é um filtro disponível. Escolha pelo código do corretor ou pelo vínculo da venda.");
+  }
+  if (/\b(?:com (?:e|ou) sem|sem (?:e|ou) com) corretor/.test(q)) {
+    throw new Esclarecer("Quer a lista completa ou apenas as vendas com ou sem corretor? Consulte cada vínculo separadamente.");
+  }
+  const vinculos = /\b(sem|com|nao (?:tem|possuem?|possui|tiveram|ha)|nao (?:estao )?(?:ligad[ao]s|vinculad[ao]s) a) (?:um |nenhum |vinculo (?:de |com )?|intermediacao de )?corretor(?:es)?\b(?! #?\d)/g;
   const texto = q.replace(vinculos, (_, termo: string) => {
     if (vinculo) throw new Esclarecer("Deseja consultar vendas com corretor, sem corretor ou todas as vendas?");
     vinculo = termo === "com" ? "com" : "sem";
@@ -20,9 +26,12 @@ export function recortes(q: string, compradores: boolean) {
     const i = numeros.indexOf(w);
     return i < 0 ? w : String(i);
   }).join(" ");
+  if (compradores && /\b\d+ (?:ou|e|a) \d+ (?:unidades|imoveis)/.test(quantidade)) {
+    throw new Esclarecer("Qual a quantidade por comprador? Informe uma quantidade exata ou um único limite.");
+  }
   let cardinalidade: Plano["cardinalidade"];
   const unidades = /\b(?:(mais de|menos de|no minimo|no maximo|pelo menos|exatamente|ate|apenas) )?(\d+) (?:unidades?|imoveis|imovel)(?: (ou mais|ou menos))?\b/g;
-  const ranking = compradores ? quantidade.replace(unidades, (_, antes, numero, depois) => {
+  const ranking = compradores ? quantidade.replace(/\b(\d+) (ou mais|ou menos) (unidades|imoveis)\b/g, "$1 $3 $2").replace(unidades, (_, antes, numero, depois) => {
     // Consulta conjunta de compradores e recorrentes usa o consolidado das duas populações.
     if (antes === "mais de" && numero === "1" && /e quantos (?:deles )?compraram/.test(texto)) return "";
     if (cardinalidade || (antes && depois)) throw new Esclarecer("Informe um único critério de unidades por comprador.");
@@ -45,7 +54,7 @@ function limitePedido(q: string) {
 }
 
 export function situacoes(q: string) {
-  const termos = [/\bdisponive(?:l|is)\b/, /\breservad[ao]s?\b/, /\bpermutas?\b/, /\bvendid[ao]s?\b/];
+  const termos = [/\bdisponive(?:l|is)\b/, /\breservad[ao]s?\b/, /\bpermutas?\b/, /\b(?:vendid|comercializad)[ao]s?\b/];
   const lista = estados.filter((_, i) => termos[i].test(q));
   return lista.length ? lista : undefined;
 }
@@ -72,8 +81,8 @@ export function dimensao(q: string): Plano["grupo"] | undefined {
   if (/\b(parcelas?|mensalidades?)\b/.test(q) && /maior|menor|top|liste|quais|mostre/.test(q)) return "parcela";
   if (/\b(clientes|pessoas|compradores|devedores|inadimplentes)\b/.test(q) && /maior|menor|top|liste|quais|mostre/.test(q)) return "pessoa";
   if (/\b(?:liste|listar|quais|mostre|exiba)\b/.test(q)) {
-    if (/\b(?:contratos|vendas)\b/.test(q)) return "contrato";
-    if (/\bunidades\b/.test(q)) return "unidade";
+    const entidade = q.match(/\b(contratos|vendas|unidades|imoveis)\b/)?.[1];
+    if (entidade) return entidade === "unidades" || entidade === "imoveis" ? "unidade" : "contrato";
   }
 }
 

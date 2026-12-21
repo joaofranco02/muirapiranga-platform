@@ -20,7 +20,7 @@ export const MAX_PERGUNTA = 500;
 // Não recebemos expressões, campos SQL, instruções de sistema ou históricos de chat.
 export const planoSchema = z.object({
   metrica: z.enum(["atraso", "aberta", "vencida", "sobreposicao", "vendas", "compradores",
-    "desvios", "estoque", "distratos", "pendencias"]),
+    "desvios", "descontos", "estoque", "distratos", "pendencias"]),
   grupo: z.enum(["projeto", "tipo", "mes", "parcela", "contrato", "pessoa", "corretor",
     "situacao", "tipologia", "motivo", "unidade", "cidade"]),
   cenario: z.enum(["padrao", "conservador", "comparar"]),
@@ -30,6 +30,11 @@ export const planoSchema = z.object({
   projetos: z.array(id).max(100),
   periodo: periodo.optional(),
   inicioPendente: z.literal(true).optional(),
+  acimaAlcada: z.literal(true).optional(),
+  detalharContratos: z.literal(true).optional(),
+  vendaDupla: z.literal(true).optional(),
+  parciais: z.literal(true).optional(),
+  diasMax: z.number().int().min(1).max(3650).optional(),
   dias: z.number().int().min(0).max(3650),
   tipo: z.enum(["Mensal", "Entrada", "Chaves"]).optional(),
   tipologias: z.array(z.enum(tipologias)).min(1).max(tipologias.length).optional(),

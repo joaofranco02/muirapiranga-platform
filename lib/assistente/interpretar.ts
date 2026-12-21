@@ -1,5 +1,6 @@
 import { normalizeTextKey } from "@/lib/formatters";
-import { criterioPedido, dimensao, recortes, sentido, situacoes } from "./intencao";
+import { validarTermos, verificar } from "./validacao";
+import { numeros, criterioPedido, dimensao, recortes, sentido, situacoes } from "./intencao";
 import { financeiro, planoSchema, type Entrada, type Plano, type Projeto, type Resposta } from "./contratos";
 import { Esclarecer, HISTORICO, lerPeriodo, lerTipologias, localizar, somenteFuturos, vencimentos } from "./filtros";
 
@@ -25,6 +26,8 @@ function restrita(q: string) {
   return sensivel.test(q) || instrucao.test(q) || escrita.test(q);
 }
 
+const maisDeUmaVenda = /\b(?:vendas? duplas?|mais de (?:uma|um|1) (?:venda|contrato) vigente)\b/;
+
 function metrica(q: string): Plano["metrica"] | undefined {
   if (/\b(projetos?|empreendimentos?)\b/.test(q) &&
       /por que|porque|diferenca|duplic|soma.*total|mais de um projeto|mais de um empreendimento/.test(q) &&
@@ -33,47 +36,24 @@ function metrica(q: string): Plano["metrica"] | undefined {
   if (vencimentos(q)) return "aberta";
   if (/vencid|ja venceu|ja venceram/.test(q)) return "vencida";
   if (/carteira|abert[oa]s?|receber|saldo devedor|parcelas?|vencimento/.test(q)) return "aberta";
-  if (/alcada|irregular|desvio|fora da politica|sem aprova|autoaprov|sem aprovador/.test(q)) return "desvios";
+  if (/irregular|desvio|fora da politica|sem aprova|autoaprov|alcada insuficiente|sem alcada/.test(q)) return "desvios";
+  if (/acima da alcada|descontos? (?:total|concedid|aplicad)|total (?:de|do|dos) descontos?/.test(q)) return "descontos";
+  if (/alcada|desconto/.test(q)) throw new Esclarecer("Quer somar os descontos concedidos ou apenas os que ficaram acima da alçada sem aprovação válida?");
+  if (maisDeUmaVenda.test(q)) return "estoque";
   if (/distrat/.test(q)) return "distratos";
   if (/aguard\w* aprov|pendent.*aprov|fila de aprov/.test(q)) return "pendencias";
-  if (/comprador|clientes?|recorrente|reincidente|cadastros?|compraram|mais de uma unidade/.test(q)
+  if (/comprador|clientes?|recorrente|reincidente|cadastros?|compraram|comprou|adquiriram|mais de uma unidade/.test(q)
       && !/(?:cliente|comprador) #?\d+|por cliente|por comprador|mais clientes/.test(q)) return "compradores";
-  if (/estoque|disponiv|reservad|permut|imoveis|unidades?|tipologia/.test(q) && !/contratos?\b|vend(as?|eu|emos)\b/.test(q)) return "estoque";
+  if (/estoque|disponiv|reservad|permut|imoveis|imovel|unidades?|tipologia/.test(q) && !/contratos?\b|vend(as?|eu|emos)\b/.test(q)) return "estoque";
   if (/\b(vendas?|vendeu|vendemos|venderam|vendid[oa]s?|comercializad[oa]s?|contratos?|corretor|corretores|ticket)\b/.test(q)) return "vendas";
 }
 
 const padrao: Record<Plano["metrica"], Plano["grupo"]> = {
   aberta: "projeto", atraso: "projeto", vencida: "projeto", sobreposicao: "pessoa",
-  vendas: "projeto", compradores: "projeto", desvios: "contrato", estoque: "situacao",
+  vendas: "projeto", compradores: "projeto", descontos: "projeto", desvios: "contrato", estoque: "situacao",
   pendencias: "contrato", distratos: "projeto",
 };
 
-function verificar(p: Plano) {
-  if (p.vinculo && (financeiro(p) || p.metrica === "estoque" || (p.vinculo === "sem" && (p.corretor || p.grupo === "corretor")))) {
-    throw new Esclarecer("Filtre contratos com ou sem corretor. Para vendas sem corretor, agrupe por projeto, cidade ou período.");
-  }
-  if (p.cardinalidade && (p.metrica !== "compradores" || p.grupo !== "pessoa")) {
-    throw new Esclarecer("A quantidade de imóveis por pessoa é calculada no conjunto filtrado. Informe uma cidade ou projeto por vez.");
-  }
-  const grupos = financeiro(p) ? ["projeto", "cidade", "mes", "tipo", "parcela", "contrato", "pessoa"]
-    : p.metrica === "estoque" ? ["projeto", "cidade", "situacao", "tipologia", "unidade"]
-    : ["projeto", "cidade", "mes", "corretor", "contrato", "situacao", "pessoa", "tipologia",
-      ...(p.metrica === "desvios" ? ["motivo"] : [])];
-  if (!grupos.includes(p.grupo) || (p.metrica === "sobreposicao" && p.grupo !== "pessoa")
-      || (p.metrica === "estoque" && (p.periodo || p.contrato || p.corretor || p.pessoa))
-      || (!financeiro(p) && (p.tipo || p.parcela || p.cenario !== "padrao"))
-      || (financeiro(p) && p.corretor) || (p.motivo && p.metrica !== "desvios")
-      || (p.situacao && p.metrica !== "vendas") || (p.estados && p.metrica !== "estoque")
-      || (p.criterio === "unidades" && p.metrica !== "vendas")
-      || (financeiro(p) && p.tipologias)
-      || (p.metrica === "compradores" && !["clientes", "quantidade", "recorrentes"].includes(p.criterio))
-      || (p.metrica === "estoque" && !["valor", "quantidade"].includes(p.criterio))
-      || (p.criterio === "percentual" && !financeiro(p))
-      || (p.criterio === "ticket" && p.metrica !== "vendas")
-      || (p.criterio === "recorrentes" && p.metrica !== "compradores")) {
-    throw new Esclarecer("Não consigo combinar esses filtros nessa métrica. Tente outra dimensão ou remova o período e consulte por projeto.");
-  }
-}
 
 function interpretar({ pergunta, contexto }: Entrada, catalogo: Projeto[]): Plano | Resposta {
   const q = normalizar(pergunta);
@@ -82,7 +62,10 @@ function interpretar({ pergunta, contexto }: Entrada, catalogo: Projeto[]): Plan
     tipo: "fora_escopo",
     texto: "Não há dados suficientes de custos e despesas para calcular lucro ou margem. Posso consultar o valor dos contratos vigentes ou a carteira em aberto.",
   };
-  if (/previsao|prever|projecao|comiss|juros|multa|mediana|inflacao|cancelament|faturamento|receita|pagamentos?|salario|\ba vista(?! do rio)|\bpag[oa]s?\b|recebido|desconto medio|por (bairro|estado|regiao|uf|ano|bloco|perfil|vendedor|semana|trimestre|segmento|origem|dia|nome|canal|produto)|\b(bloco|area|metragem|m2)\b/.test(q)) return fora;
+  const pagamentoParcial = /\b(?:parcialmente pagas?|pagas? parcialmente|pagamentos? parcia(?:l|is))\b/g;
+  const semParciais = q.replace(pagamentoParcial, "");
+  const parciais = q !== semParciais;
+  if (/previsao|prever|projecao|comiss|juros|multa|mediana|inflacao|cancelament|faturamento|receita|pagamentos?|salario|\ba vista(?! do rio)|\bpag[oa]s?\b|recebido|desconto medio|por (bairro|estado|regiao|uf|ano|bloco|perfil|vendedor|semana|trimestre|segmento|origem|dia|nome|canal|produto)|\b(bloco|area|metragem|m2)\b/.test(semParciais)) return fora;
   if (/<|\d\s*%|r\$/.test(pergunta.toLowerCase())) {
     throw new Esclarecer("Não reconheci o limite solicitado. Posso filtrar por dias de atraso ou por quantidade de unidades por comprador.");
   }
@@ -91,7 +74,7 @@ function interpretar({ pergunta, contexto }: Entrada, catalogo: Projeto[]): Plan
   }
   if (/\b(?:contratos?|vendas?) (?:reprovad|aprovad)/.test(q)) return fora;
   const soAgrupamento = /^(?:(?:e|agora) )?(?:por|por cada) (?:corretor|projeto|empreendimento|tipo(?: de parcela)?|contrato|cliente|pessoa|comprador|unidade|situacao|cidade|tipologia|parcela|mes|motivo)$/.test(q);
-  const extracao = recortes(q, /comprador|clientes?|pessoas?|compraram/.test(q) || contexto?.metrica === "compradores");
+  const extracao = recortes(q, /comprador|clientes?|pessoas?|compraram|comprou|adquiriram/.test(q) || (contexto?.metrica === "compradores" && /^e /.test(q)));
   const { texto, vinculo, limite } = extracao;
   const identificada = contexto && soAgrupamento ? undefined : metrica(texto);
   const grupo = dimensao(texto);
@@ -103,35 +86,47 @@ function interpretar({ pergunta, contexto }: Entrada, catalogo: Projeto[]): Plan
   const anterior = continuacao ? contexto : undefined;
   const comparar = /baixas? (?:com data (?:e )?)?sem valor|compar.*cenario/.test(q);
   let medida = identificada ?? anterior?.metrica;
+  if (anterior?.metrica === "compradores" && extracao.cardinalidade) medida = "compradores";
   if (anterior && financeiro(anterior) && (comparar || /cenario/.test(q) ||
        (identificada === "aberta" && /parcelas?/.test(q) && !/abert/.test(q)))) {
     medida = anterior.metrica === "sobreposicao" ? "atraso" : anterior.metrica;
   }
   if (!medida) return fora;
+  if (grupo && medida === "compradores" && /(?:mais|menos) clientes\b/.test(q)) {
+    throw new Esclarecer("Deseja classificar por compradores distintos ou por clientes em atraso?");
+  }
+  const vendaDupla = maisDeUmaVenda.test(q);
   const estados = situacoes(q);
   const imoveis = estados?.length === 1 && estados[0] === "Vendida" && /\b(unidades|imoveis)\b/.test(q);
   if (imoveis && (lerPeriodo(q, false) || vinculo) && medida === "estoque") medida = "vendas";
-  const negativos = texto.replace(/\bsem (?:filtro de projeto|periodo|aprova(?:dor|cao)|alcada|valor|(?:os |as )?vencid[ao]s?)\b/g, "");
+  const negativos = texto
+    .replace(/\bsem (?:filtro de projeto|periodo|aprova(?:dor|cao)|alcada|(?:os |as )?vencid[ao]s?)\b/g, "")
+    .replace(/\bbaixas? (?:com data (?:e )?)?sem valor\b/g, "");
   if (/\b(sem|nao|nem|exceto|fora de|exclu\w*|salvo)\b/.test(negativos) ||
-      !extracao.cardinalidade && /\b(menos de|exatamente|no maximo|ate \d+ dias)\b/.test(texto)) {
+      !extracao.cardinalidade && /\b(menos de|exatamente|no maximo)\b/.test(texto)) {
     throw new Esclarecer("Não consegui aplicar essa exclusão ou condição. Indique o filtro desejado, como “sem corretor” ou uma situação de estoque.");
   }
 
-  const herdar = anterior?.metrica === medida ? anterior : undefined;
+  const mesmaCarteira = anterior && financeiro(anterior) && anterior.metrica !== "sobreposicao" &&
+    ["atraso", "aberta", "vencida"].includes(medida);
+  const herdar = anterior?.metrica === medida || mesmaCarteira ? anterior : undefined;
+  if (/\bsem aprovador\b/.test(q) && !/alcada|irregular|desvio/.test(q) && !herdar) {
+    throw new Esclarecer("Quer consultar os descontos acima da alçada sem aprovador? Contratos dentro da alçada podem dispensar aprovação.");
+  }
   const tipologias = lerTipologias(q);
   const local = localizar(q, catalogo);
   const cardinalidade = extracao.cardinalidade ?? herdar?.cardinalidade;
-  if (/\b(?:do|pelo|da) corretor [a-z]+/.test(q) && !/corretor (?:em|por|com|de)\b/.test(q)) {
-    throw new Esclarecer("Indique o código do corretor, por exemplo, corretor #3.");
-  }
   const tipos = [
     /\b(mensais|mensal|mensalidades?)\b/.test(q) && "Mensal",
     /\bentradas?\b/.test(q) && "Entrada", /\bchaves\b/.test(q) && "Chaves",
   ] as const;
   const tipo = tipos.find((t) => t !== false);
   if (tipos.filter(Boolean).length > 1) throw new Esclarecer("Consulte um tipo por vez ou agrupe por tipo de parcela.");
-  const dias = q.match(/\b(\d+|trinta|sessenta|noventa) dias?\b/);
-  const prazo = dias ? ({ trinta: 30, sessenta: 60, noventa: 90 }[dias[1]] ?? Number(dias[1])) : undefined;
+  const dias = q.match(/\b(\w+) dias?\b/);
+  const algarismo = dias && numeros.indexOf(dias[1]);
+  const prazo = dias ? ({ trinta: 30, sessenta: 60, noventa: 90 }[dias[1]]
+    ?? (algarismo !== null && algarismo > 0 ? algarismo : Number(dias[1]))) : undefined;
+  const maximo = /\bate \w+ dias?\b/.test(q);
   const criterio = medida === "vendas" && imoveis ? "unidades" : criterioPedido(q, comparar);
 
   const id = (termo: string) => {
@@ -151,20 +146,26 @@ function interpretar({ pergunta, contexto }: Entrada, catalogo: Projeto[]): Plan
     ordem: sentido(q) ?? herdar?.ordem ?? "desc",
     limite: comparar || medida === "sobreposicao" ? 15 : limite ?? (ranking && grupo === "corretor" ? 1 : grupo ? 15 : herdar?.limite ?? 15),
     projetos: local ?? anterior?.projetos ?? [],
-    dias: prazo === undefined ? herdar?.dias ?? 30 : prazo - (/pelo menos|no minimo|a partir de|>=|dias? ou mais/.test(q) ? 1 : 0),
+    diasMax: maximo ? prazo : dias || medida !== herdar?.metrica ? undefined : herdar.diasMax,
+    dias: maximo ? 0 : prazo === undefined ? herdar?.dias ?? 30 : prazo - (/pelo menos|no minimo|a partir de|>=|dias? ou mais/.test(q) ? 1 : 0),
     tipologias: tipologias ?? (grupo === "tipologia" ? undefined : herdar?.tipologias),
     tipo: /todos os tipos/.test(q) ? undefined : tipo ?? (grupo === "tipo" ? undefined : herdar?.tipo),
     situacao: situacao ?? herdar?.situacao,
-    estados: medida === "vendas" && imoveis ? undefined : estados ?? herdar?.estados,
+    vendaDupla: vendaDupla || herdar?.vendaDupla,
+    parciais: parciais || herdar?.parciais,
+    acimaAlcada: (medida === "descontos" && /acima da alcada/.test(q)) || herdar?.acimaAlcada,
+    detalharContratos: (grupo === "corretor" && /(?:quais|liste|exiba|mostre) (?:os )?contratos/.test(q)
+      && ["descontos", "desvios"].includes(medida)) || (!grupo ? herdar?.detalharContratos : undefined),
+    estados: medida === "vendas" && estados?.length === 1 && estados[0] === "Vendida" ? undefined : estados ?? herdar?.estados,
     cardinalidade,
     vinculo: vinculo ?? (corretor ? undefined : herdar?.vinculo),
     motivo: /autoaprov/.test(q) ? "IRREGULAR_AUTOAPROVACAO" : /sem aprovador/.test(q) ? "IRREGULAR_SEM_APROVADOR"
       : /alcada insuficiente|aprovador sem alcada/.test(q) ? "IRREGULAR_APROVADOR_SEM_ALCADA" : herdar?.motivo,
-    unidade: id("unidade") ?? herdar?.unidade,
+    unidade: id("unidade|imovel") ?? herdar?.unidade,
     contrato: id("contrato") ?? herdar?.contrato, pessoa: id("pessoa|cliente|comprador") ?? herdar?.pessoa,
     corretor: corretor ?? (vinculo ? undefined : herdar?.corretor), parcela: id("parcela") ?? herdar?.parcela,
   };
-  if (p.unidade && p.metrica === "estoque" && !grupo) p.grupo = "unidade";
+  if ((p.unidade || p.vendaDupla) && p.metrica === "estoque" && !grupo) p.grupo = "unidade";
   if (p.grupo === "parcela" || p.metrica === "sobreposicao") p.criterio = "valor";
   if (dias && !["atraso", "sobreposicao"].includes(medida)) {
     throw new Esclarecer("O limite em dias se aplica a parcelas em atraso. Deseja consultar a inadimplência?");
@@ -173,6 +174,7 @@ function interpretar({ pergunta, contexto }: Entrada, catalogo: Projeto[]): Plan
   const todos = /todo (?:o )?(?:periodo|historico)|todos os anos|desde o inicio|sem periodo/.test(q);
   p.periodo = todos ? undefined : periodo ?? herdar?.periodo;
 
+  validarTermos(texto, catalogo, p);
   const selecao = vencimentos(q);
   if (medida === "aberta" && (p.periodo?.inicio === HISTORICO && periodo || herdar?.inicioPendente || selecao)) {
     if (!p.periodo || p.periodo.inicio !== HISTORICO) {
