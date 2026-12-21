@@ -1,11 +1,120 @@
 import type { DatabaseSync } from "node:sqlite";
 import { plainRows } from "@/lib/db/connection";
-import { formatDateBR, formatPct, formatPerfilLabel } from "@/lib/formatters";
-import { listarPoliticasDesconto, obterAlcadaNaData, perfilMinimoExigidoNaData } from "./alcada";
+import { DATA_REFERENCIA_OFICIAL, formatDateBR, formatPct, formatPerfilLabel, normalizeTextKey } from "@/lib/formatters";
+import type { PoliticaDescontoRow } from "./alcada";
+import { listarPoliticasDesconto } from "./alcada";
+import { calcularDesconto, perfilMinimoExigidoNaData, politicaNaData } from "./desconto";
 import type { UsuarioPublico } from "./auth";
 
+export interface ProjetoCatalogo {
+  id_projeto: number;
+  nome: string;
+  cidade: string;
+  uf: string;
+  fase: string;
+  segmento: string;
+  regime_canonico: string;
+  dt_entrega_prevista: string;
+  unidades_disponiveis: number;
+  total_unidades: number;
+}
+
+export interface UnidadeDisponivel {
+  id_unidade: number;
+  id_projeto: number;
+  nome_projeto: string;
+  fase_projeto: string;
+  bloco: string;
+  numero: string;
+  tipologia: string;
+  area_m2: number;
+  preco_tabela: number;
+  identificador_completo: string;
+  flag_divergencia_legado: number;
+  situacao_bruta: string;
+}
+
+export interface CorretorAtivo {
+  id_corretor: number;
+  nome: string;
+  imobiliaria: string;
+}
+
+export interface PessoaBusca {
+  id_pessoa: number;
+  nome: string;
+  cpf: string | null;
+  telefone: string | null;
+  cidade: string | null;
+  uf: string | null;
+  qtd_cadastros_cluster: number;
+}
+
+interface ContratoPendente {
+  id_contrato: number;
+  id_unidade: number;
+  id_projeto: number;
+  nome_projeto: string;
+  identificador_unidade: string;
+  id_pessoa_canonico: number;
+  nome_cliente: string;
+  cpf_cliente: string | null;
+  nome_corretor: string | null;
+  imobiliaria_corretor: string | null;
+  registrado_por: number;
+  nome_registrador: string;
+  perfil_registrador: string;
+  dt_assinatura: string;
+  preco_tabela: number;
+  valor_contrato: number;
+  forma_pagamento: string;
+  desconto_rs: number;
+  desconto_pct: number;
+  alcada_registrador_pct: number;
+}
+
+export interface ItemFilaAprovacao extends ContratoPendente {
+  alcada_usuario_na_assinatura_pct: number;
+  perfil_exigido: string;
+  alcada_exigida_teto_pct: number;
+  pode_decidir: boolean;
+  motivo_bloqueio: string | null;
+}
+
+export interface ContratoAtivoItem {
+  id_contrato: number;
+  id_unidade: number;
+  id_projeto: number;
+  nome_projeto: string;
+  identificador_unidade: string;
+  id_pessoa_canonico: number;
+  nome_cliente: string;
+  cpf_cliente: string | null;
+  dt_assinatura: string;
+  inicio_vigencia: string;
+  preco_tabela: number;
+  valor_contrato: number;
+  desconto_pct: number;
+  forma_pagamento: string;
+  situacao_efetiva: string;
+  qtd_contratos_vigentes: number;
+  flag_venda_dupla: number;
+  total_parcelas: number;
+  qtd_parcelas_abertas: number;
+  saldo_aberto_rs: number;
+  atraso_gt30_rs: number;
+}
+
+export interface CatalogoData {
+  projetos: ProjetoCatalogo[];
+  unidades_disponiveis: UnidadeDisponivel[];
+  corretores_ativos: CorretorAtivo[];
+  politicas_desconto: PoliticaDescontoRow[];
+  origens_clientes: string[];
+}
+
 export function obterCatalogoOperacional(db: DatabaseSync) {
-  const projetos = plainRows(
+  const projetos = plainRows<ProjetoCatalogo>(
     db
       .prepare(
         `SELECT
@@ -27,7 +136,7 @@ export function obterCatalogoOperacional(db: DatabaseSync) {
       .all()
   );
 
-  const unidadesDisponiveis = plainRows(
+  const unidadesDisponiveis = plainRows<UnidadeDisponivel>(
     db
       .prepare(
         `SELECT
@@ -50,7 +159,7 @@ export function obterCatalogoOperacional(db: DatabaseSync) {
       .all()
   );
 
-  const corretoresAtivos = plainRows(
+  const corretoresAtivos = plainRows<CorretorAtivo>(
     db
       .prepare(
         `SELECT id_corretor, nome, imobiliaria
@@ -78,35 +187,26 @@ export function obterCatalogoOperacional(db: DatabaseSync) {
 }
 
 export function buscarPessoasCanonicas(db: DatabaseSync, termo = "", limite = 40) {
-  const lim = Math.min(Math.max(limite, 1), 100);
-  const q = termo.trim().toLowerCase();
-  const digits = termo.replace(/\D+/g, "");
-
-  if (!q) {
-    return plainRows(
-      db
-        .prepare(
-          `SELECT
-            id_pessoa_canonico AS id_pessoa,
-            nome_canonico AS nome,
-            cpf_canonico AS cpf,
-            telefone,
-            cidade,
-            uf,
-            qtd_cadastros_cluster
-           FROM vw_pessoa_canonica
-           WHERE eh_representante_canonico = 1
-           ORDER BY nome_canonico ASC
-           LIMIT ?`
-        )
-        .all(lim)
-    );
+  const lim = Number.isInteger(limite) ? Math.min(Math.max(limite, 1), 100) : 40;
+  const q = termo.trim();
+  const parametros: Array<string | number | null> = [];
+  let filtro = "";
+  if (/^#\d+$/.test(q)) {
+    filtro = "AND id_pessoa_canonico = ?";
+    const id = Number(q.slice(1));
+    if (!Number.isSafeInteger(id)) return [];
+    parametros.push(id);
+  } else if (q) {
+    const digitos = q.replace(/\D/g, "");
+    const parcial = digitos.length >= 3 ? `%${digitos}%` : null;
+    filtro = `AND (
+      nome_limpo LIKE ? OR cpf_canonico LIKE ? OR tel_limpo LIKE ?
+      OR CAST(id_pessoa_canonico AS TEXT) = ?
+    )`;
+    parametros.push(`%${normalizeTextKey(q)}%`, parcial, parcial, q);
   }
 
-  const likeText = `%${q}%`;
-  const likeDigits = digits.length >= 3 ? `%${digits}%` : "__NO_MATCH__";
-
-  return plainRows(
+  return plainRows<PessoaBusca>(
     db
       .prepare(
         `SELECT
@@ -119,22 +219,16 @@ export function buscarPessoasCanonicas(db: DatabaseSync, termo = "", limite = 40
           qtd_cadastros_cluster
          FROM vw_pessoa_canonica
          WHERE eh_representante_canonico = 1
-           AND (
-             LOWER(nome_canonico) LIKE ?
-             OR nome_limpo LIKE ?
-             OR COALESCE(cpf_canonico, '') LIKE ?
-             OR COALESCE(tel_limpo, '') LIKE ?
-             OR CAST(id_pessoa_canonico AS TEXT) = ?
-           )
+           ${filtro}
          ORDER BY nome_canonico ASC
          LIMIT ?`
       )
-      .all(likeText, likeText, likeDigits, likeDigits, q.replace(/^#/, ""), lim)
+      .all(...parametros, lim)
   );
 }
 
 export function listarFilaAprovacoes(db: DatabaseSync, usuario: UsuarioPublico) {
-  const rows = db
+  const rows = plainRows<ContratoPendente>(db
     .prepare(
       `SELECT
         id_contrato,
@@ -161,20 +255,18 @@ export function listarFilaAprovacoes(db: DatabaseSync, usuario: UsuarioPublico) 
        WHERE situacao_efetiva = 'Aguardando Aprovação'
        ORDER BY dt_assinatura DESC, id_contrato DESC`
     )
-    .all() as Array<Record<string, unknown>>;
+    .all());
 
   const perfilAutorizadoRota = ["gerente_comercial", "diretoria"].includes(usuario.perfil);
+  const politicas = listarPoliticasDesconto(db);
 
   return rows.map((r) => {
-    const dtAssinatura = String(r.dt_assinatura);
-    const precoTabela = Number(r.preco_tabela);
-    const valorContrato = Number(r.valor_contrato);
-    const descontoPctRaw = ((precoTabela - valorContrato) / precoTabela) * 100.0;
-    const descontoPct = Number(r.desconto_pct);
-
-    const politicaUsuario = obterAlcadaNaData(db, usuario.perfil, dtAssinatura);
-    const alcadaUsuarioNaAssinatura = politicaUsuario ? Number(politicaUsuario.desconto_max_pct) : 0;
-    const exigido = perfilMinimoExigidoNaData(db, descontoPctRaw, dtAssinatura);
+    const dtAssinatura = r.dt_assinatura;
+    const desconto = calcularDesconto(r.preco_tabela, r.valor_contrato);
+    const descontoPct = r.desconto_pct;
+    const politicaUsuario = politicaNaData(politicas, usuario.perfil, dtAssinatura);
+    const alcadaUsuarioNaAssinatura = politicaUsuario?.desconto_max_pct ?? 0;
+    const exigido = perfilMinimoExigidoNaData(politicas, desconto, dtAssinatura);
 
     let podeDecidir = true;
     let motivoBloqueio: string | null = null;
@@ -186,16 +278,19 @@ export function listarFilaAprovacoes(db: DatabaseSync, usuario: UsuarioPublico) 
       podeDecidir = false;
       motivoBloqueio =
         "Segregação de funções: você registrou esta venda e não pode aprová-la nem reprová-la.";
-    } else if (alcadaUsuarioNaAssinatura + 1e-9 < descontoPctRaw) {
+    } else if (dtAssinatura > DATA_REFERENCIA_OFICIAL) {
       podeDecidir = false;
-      motivoBloqueio = `Alçada insuficiente em ${formatDateBR(dtAssinatura)}: seu teto era ${formatPct(alcadaUsuarioNaAssinatura)}, mas o desconto solicitado é ${formatPct(descontoPct)} (exige ${exigido ? `${formatPerfilLabel(exigido.perfil)} — até ${formatPct(exigido.teto_pct)}` : "Diretoria"}).`;
+      motivoBloqueio = "Assinatura posterior ao fim da simulação.";
+    } else if (!politicaUsuario || !desconto.cabeNoTeto(alcadaUsuarioNaAssinatura)) {
+      podeDecidir = false;
+      motivoBloqueio = `Alçada insuficiente em ${formatDateBR(dtAssinatura)}: seu teto era ${formatPct(alcadaUsuarioNaAssinatura)}, mas o desconto solicitado é ${formatPct(descontoPct)} (exige ${exigido ? `${formatPerfilLabel(exigido.perfil)} — até ${formatPct(exigido.teto)}` : "Diretoria"}).`;
     }
 
     return {
       ...r,
       alcada_usuario_na_assinatura_pct: alcadaUsuarioNaAssinatura,
       perfil_exigido: exigido ? exigido.perfil : "diretoria",
-      alcada_exigida_teto_pct: exigido ? exigido.teto_pct : 100,
+      alcada_exigida_teto_pct: exigido?.teto ?? 100,
       pode_decidir: podeDecidir,
       motivo_bloqueio: motivoBloqueio,
     };
@@ -236,7 +331,7 @@ export function listarContratosAtivosParaDistrato(
     .prepare("SELECT COUNT(*) AS total FROM vw_contrato_canonico WHERE elegivel_distrato = 1")
     .get() as { total: number };
 
-  const contratos = plainRows(
+  const contratos = plainRows<ContratoAtivoItem>(
     db
       .prepare(
         `WITH resumo_parcelas AS (
@@ -260,6 +355,7 @@ export function listarContratosAtivosParaDistrato(
           c.nome_cliente,
           c.cpf_cliente,
           c.dt_assinatura,
+          MAX(c.dt_assinatura, COALESCE(c.dt_aprovacao, c.dt_assinatura)) AS inicio_vigencia,
           c.preco_tabela,
           c.valor_contrato,
           c.desconto_pct,

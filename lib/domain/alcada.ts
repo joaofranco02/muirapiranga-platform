@@ -46,30 +46,3 @@ export function obterAlcadaNaData(
 
   return row ?? null;
 }
-
-/**
- * Exige qual é o menor perfil capaz de aprovar determinado percentual de desconto na data informada.
- */
-export function perfilMinimoExigidoNaData(
-  db: DatabaseSync,
-  descontoPct: number,
-  dtAssinatura: string
-): { perfil: string; teto_pct: number } | null {
-  const rows = db
-    .prepare(
-      `SELECT perfil, desconto_max_pct
-       FROM politica_desconto
-       WHERE vigencia_inicio <= ?
-         AND (vigencia_fim IS NULL OR ? <= vigencia_fim)
-         AND desconto_max_pct >= ?
-       ORDER BY desconto_max_pct ASC
-       LIMIT 1`
-    )
-    .all(dtAssinatura, dtAssinatura, descontoPct - 1e-9) as unknown as Array<{
-    perfil: string;
-    desconto_max_pct: number;
-  }>;
-
-  if (rows.length === 0) return null;
-  return { perfil: rows[0].perfil, teto_pct: rows[0].desconto_max_pct };
-}

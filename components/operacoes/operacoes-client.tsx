@@ -20,7 +20,7 @@ import {
   X,
 } from "lucide-react";
 import type { UsuarioPublico } from "@/lib/domain/auth";
-import type { PoliticaDescontoRow } from "@/lib/domain/alcada";
+import { calcularDesconto, centavos, perfilMinimoExigidoNaData, politicaNaData, valorNoTeto } from "@/lib/domain/desconto";
 import {
   cleanDigits,
   DATA_REFERENCIA_OFICIAL,
@@ -34,49 +34,10 @@ import {
 import { ComboboxPesquisa } from "@/components/ui/combobox-pesquisa";
 import { cn } from "@/components/ui/utils";
 
-interface ProjetoCatalogo {
-  id_projeto: number;
-  nome: string;
-  cidade: string;
-  uf: string;
-  fase: string;
-  segmento: string;
-  regime_canonico: string;
-  dt_entrega_prevista: string;
-  unidades_disponiveis: number;
-  total_unidades: number;
-}
-
-interface UnidadeDisponivel {
-  id_unidade: number;
-  id_projeto: number;
-  nome_projeto: string;
-  fase_projeto: string;
-  bloco: string;
-  numero: string;
-  tipologia: string;
-  area_m2: number;
-  preco_tabela: number;
-  identificador_completo: string;
-  flag_divergencia_legado: number;
-  situacao_bruta: string;
-}
-
-interface CorretorAtivo {
-  id_corretor: number;
-  nome: string;
-  imobiliaria: string;
-}
-
-interface PessoaBusca {
-  id_pessoa: number;
-  nome: string;
-  cpf: string | null;
-  telefone: string | null;
-  cidade: string | null;
-  uf: string | null;
-  qtd_cadastros_cluster: number;
-}
+import type {
+  CatalogoData, ContratoAtivoItem, ItemFilaAprovacao, PessoaBusca, UnidadeDisponivel,
+} from "@/lib/domain/operacoes-queries";
+import { useBuscaComprador } from "./use-busca-comprador";
 
 interface DuplicataMatch {
   id_pessoa: number;
@@ -89,105 +50,12 @@ interface DuplicataMatch {
   motivo_match: "CPF" | "NOME_E_TELEFONE";
 }
 
-interface ItemFilaAprovacao {
-  id_contrato: number;
-  id_unidade: number;
-  id_projeto: number;
-  nome_projeto: string;
-  identificador_unidade: string;
-  id_pessoa_canonico: number;
-  nome_cliente: string;
-  cpf_cliente: string | null;
-  nome_corretor: string | null;
-  imobiliaria_corretor: string | null;
-  registrado_por: number;
-  nome_registrador: string;
-  perfil_registrador: string;
-  dt_assinatura: string;
-  preco_tabela: number;
-  valor_contrato: number;
-  forma_pagamento: string;
-  desconto_rs: number;
-  desconto_pct: number;
-  alcada_registrador_pct: number;
-  alcada_usuario_na_assinatura_pct: number;
-  perfil_exigido: string;
-  alcada_exigida_teto_pct: number;
-  pode_decidir: boolean;
-  motivo_bloqueio: string | null;
-}
-
-interface ContratoAtivoItem {
-  id_contrato: number;
-  id_unidade: number;
-  id_projeto: number;
-  nome_projeto: string;
-  identificador_unidade: string;
-  id_pessoa_canonico: number;
-  nome_cliente: string;
-  cpf_cliente: string | null;
-  dt_assinatura: string;
-  preco_tabela: number;
-  valor_contrato: number;
-  desconto_pct: number;
-  forma_pagamento: string;
-  situacao_efetiva: string;
-  qtd_contratos_vigentes: number;
-  flag_venda_dupla: number;
-  total_parcelas: number;
-  qtd_parcelas_abertas: number;
-  saldo_aberto_rs: number;
-  atraso_gt30_rs: number;
-}
-
-interface CatalogoData {
-  projetos: ProjetoCatalogo[];
-  unidades_disponiveis: UnidadeDisponivel[];
-  corretores_ativos: CorretorAtivo[];
-  politicas_desconto: PoliticaDescontoRow[];
-  origens_clientes: string[];
-}
-
 type AbaOperacoes = "venda" | "aprovacoes" | "distratos";
 
 const UFS_BR = [
   "AC","AL","AM","AP","BA","CE","DF","ES","GO","MA","MG","MS","MT",
   "PA","PB","PE","PI","PR","RJ","RN","RO","RR","RS","SC","SE","SP","TO",
 ];
-
-function calcularAlcadaLocal(
-  politicas: PoliticaDescontoRow[],
-  perfil: string,
-  dtAssinatura: string
-): PoliticaDescontoRow | null {
-  const candidatas = politicas
-    .filter(
-      (p) =>
-        p.perfil === perfil &&
-        p.vigencia_inicio <= dtAssinatura &&
-        (p.vigencia_fim === null || dtAssinatura <= p.vigencia_fim)
-    )
-    .sort((a, b) => b.vigencia_inicio.localeCompare(a.vigencia_inicio));
-  return candidatas[0] ?? null;
-}
-
-function calcularPerfilExigidoLocal(
-  politicas: PoliticaDescontoRow[],
-  descontoPct: number,
-  dtAssinatura: string
-): { perfil: string; teto: number } | null {
-  const candidatas = politicas
-    .filter(
-      (p) =>
-        p.vigencia_inicio <= dtAssinatura &&
-        (p.vigencia_fim === null || dtAssinatura <= p.vigencia_fim) &&
-        p.desconto_max_pct >= descontoPct - 1e-9
-    )
-    .sort((a, b) => a.desconto_max_pct - b.desconto_max_pct);
-  return candidatas[0]
-    ? { perfil: candidatas[0].perfil, teto: candidatas[0].desconto_max_pct }
-    : null;
-}
 
 export function OperacoesClient({
   usuario,
@@ -229,18 +97,19 @@ export function OperacoesClient({
   const [formaPagamento, setFormaPagamento] = useState<
     "À vista" | "Financiamento bancário" | "Direto com a incorporadora"
   >("Financiamento bancário");
-  const [idCorretor, setIdCorretor] = useState<string>(
-    catalogoInicial.corretores_ativos[0]
-      ? String(catalogoInicial.corretores_ativos[0].id_corretor)
-      : ""
-  );
+  const [idCorretor, setIdCorretor] = useState("");
   const [confirmarAcimaTabela, setConfirmarAcimaTabela] = useState(false);
 
   // Cliente existente vs novo
   const [modoCliente, setModoCliente] = useState<"existente" | "novo">("existente");
-  const [termoCliente, setTermoCliente] = useState("");
-  const [listaClientes, setListaClientes] = useState<PessoaBusca[]>(clientesIniciais);
-  const [idPessoaSel, setIdPessoaSel] = useState<number>(clientesIniciais[0]?.id_pessoa ?? 0);
+  const busca = useBuscaComprador(clientesIniciais, modoCliente === "existente");
+  const corretor = catalogo.corretores_ativos.find((c) => String(c.id_corretor) === idCorretor);
+
+  function trocarModo(modo: "existente" | "novo", termo = "") {
+    setModoCliente(modo);
+    busca.pesquisar(termo);
+    setConfirmarDuplicidadeCliente(false);
+  }
 
   const [novoNome, setNovoNome] = useState("");
   const [novoCpf, setNovoCpf] = useState("");
@@ -284,29 +153,6 @@ export function OperacoesClient({
     if (idUnidadeSel !== null && !unidadeSelecionada) selecionarUnidade();
   }, [idUnidadeSel, unidadeSelecionada]);
 
-  // Busca dinâmica de clientes existentes
-  useEffect(() => {
-    if (modoCliente !== "existente") return;
-    const handle = setTimeout(async () => {
-      try {
-        const res = await fetch(`/api/pessoas?q=${encodeURIComponent(termoCliente)}&limite=50`);
-        const data = await res.json();
-        if (res.ok && data.ok) {
-          setListaClientes(data.pessoas);
-          if (
-            data.pessoas.length > 0 &&
-            !data.pessoas.some((p: PessoaBusca) => p.id_pessoa === idPessoaSel)
-          ) {
-            setIdPessoaSel(data.pessoas[0].id_pessoa);
-          }
-        }
-      } catch {
-        // silencioso
-      }
-    }, 220);
-    return () => clearTimeout(handle);
-  }, [termoCliente, modoCliente, idPessoaSel]);
-
   // Alerta preventivo de duplicidade em tempo real para Novo Cliente
   useEffect(() => {
     if (modoCliente !== "novo") {
@@ -320,6 +166,7 @@ export function OperacoesClient({
       return;
     }
 
+    let atual = true;
     const handle = setTimeout(async () => {
       try {
         const qs = new URLSearchParams({
@@ -330,14 +177,14 @@ export function OperacoesClient({
         });
         const res = await fetch(`/api/pessoas?${qs.toString()}`);
         const data = await res.json();
-        if (res.ok && data.ok) {
+        if (atual && res.ok && data.ok) {
           setDuplicatasDetectadas(data.duplicatas || []);
         }
       } catch {
         // silencioso
       }
     }, 250);
-    return () => clearTimeout(handle);
+    return () => { atual = false; clearTimeout(handle); };
   }, [modoCliente, novoCpf, novoNome, novoTelefone]);
 
   // Recarrega tudo após qualquer operação de escrita
@@ -408,7 +255,7 @@ export function OperacoesClient({
 
   // Simulador em tempo real (alçada temporal + desconto + proteção 10x)
   const simulacao = useMemo(() => {
-    const politica = calcularAlcadaLocal(
+    const politica = politicaNaData(
       catalogo.politicas_desconto,
       usuario.perfil,
       dtAssinatura || DATA_REFERENCIA_OFICIAL
@@ -416,7 +263,8 @@ export function OperacoesClient({
     const alcadaMaxPct = politica ? politica.desconto_max_pct : 0;
     const precoTabela = unidadeSelecionada?.preco_tabela ?? 0;
     const valorNum = Number(valorContratoStr.replace(",", "."));
-    const valorValido = Number.isFinite(valorNum) && valorNum > 0;
+    const valorValido = Number.isSafeInteger(centavos(valorNum)) && valorNum >= 0.01 &&
+      centavos(valorNum) / 100 === valorNum;
 
     if (!unidadeSelecionada || !valorValido || precoTabela <= 0) {
       return {
@@ -435,15 +283,10 @@ export function OperacoesClient({
 
     const acimaTabela = valorNum > precoTabela;
     const bloqueado10x = valorNum > precoTabela * 2;
-    const descontoRs = acimaTabela ? 0 : precoTabela - valorNum;
-    const descontoPct = ((precoTabela - valorNum) / precoTabela) * 100.0;
-    const cabeNaAlcada = descontoPct <= alcadaMaxPct + 1e-9;
+    const desconto = calcularDesconto(precoTabela, valorNum);
+    const cabeNaAlcada = !!politica && desconto.cabeNoTeto(alcadaMaxPct);
     const perfilAprovadorExigido = !cabeNaAlcada
-      ? calcularPerfilExigidoLocal(
-          catalogo.politicas_desconto,
-          descontoPct,
-          dtAssinatura || DATA_REFERENCIA_OFICIAL
-        )
+      ? perfilMinimoExigidoNaData(catalogo.politicas_desconto, desconto, dtAssinatura)
       : null;
 
     return {
@@ -451,8 +294,8 @@ export function OperacoesClient({
       alcadaMaxPct,
       valorValido: true,
       valorNum,
-      descontoRs,
-      descontoPct,
+      descontoRs: desconto.reais,
+      descontoPct: desconto.percentual,
       acimaTabela,
       bloqueado10x,
       cabeNaAlcada,
@@ -462,22 +305,20 @@ export function OperacoesClient({
 
   function aplicarDescontoPreset(pct: number) {
     if (!unidadeSelecionada) return;
-    if (pct <= 0) {
-      setValorContratoStr(unidadeSelecionada.preco_tabela.toFixed(2));
-      setConfirmarAcimaTabela(false);
-      return;
-    }
-    // Arredonda para cima no centavo para nunca estourar o teto de alçada por fração de centavo
-    const centavos = Math.ceil(
-      Math.round(unidadeSelecionada.preco_tabela * (100 - pct) * 10000) / 10000
-    );
-    setValorContratoStr((centavos / 100).toFixed(2));
+    setValorContratoStr(valorNoTeto(unidadeSelecionada.preco_tabela, pct).toFixed(2));
     setConfirmarAcimaTabela(false);
   }
 
+  const podeConfirmar = podeVender && !!unidadeSelecionada && !enviandoVenda &&
+    !!dtAssinatura && dtAssinatura <= DATA_REFERENCIA_OFICIAL &&
+    !!simulacao.politica && simulacao.valorValido && !simulacao.bloqueado10x &&
+    (!simulacao.acimaTabela || confirmarAcimaTabela) &&
+    (!idCorretor || !!corretor) &&
+    (modoCliente === "novo" ? novoNome.trim().length >= 3 : !!busca.comprador);
+
   async function handleSubmeterVenda(e: React.FormEvent) {
     e.preventDefault();
-    if (!unidadeSelecionada) return;
+    if (!podeConfirmar || !unidadeSelecionada) return;
     setFeedback(null);
     setEnviandoVenda(true);
 
@@ -485,11 +326,11 @@ export function OperacoesClient({
       const payload = {
         id_unidade: unidadeSelecionada.id_unidade,
         dt_assinatura: dtAssinatura,
-        valor_contrato: Number(valorContratoStr),
+        valor_contrato: simulacao.valorNum,
         forma_pagamento: formaPagamento,
-        id_corretor: idCorretor === "" ? null : Number(idCorretor),
+        id_corretor: corretor?.id_corretor ?? null,
         modo_cliente: modoCliente,
-        id_pessoa: modoCliente === "existente" ? idPessoaSel : null,
+        id_pessoa: busca.comprador?.id_pessoa ?? null,
         novo_cliente:
           modoCliente === "novo"
             ? {
@@ -526,6 +367,9 @@ export function OperacoesClient({
       }
 
       const r = data.resultado;
+      busca.pesquisar("");
+      setIdCorretor("");
+      selecionarUnidade();
       await recarregarDadosOperacionais();
 
       setFeedback({
@@ -567,7 +411,7 @@ export function OperacoesClient({
       const res = await fetch(`/api/aprovacoes/${idContrato}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ decisao, observacao }),
+        body: JSON.stringify({ decisao, observacao, dt_decisao: DATA_REFERENCIA_OFICIAL }),
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
@@ -603,9 +447,12 @@ export function OperacoesClient({
     }
   }
 
+  const dataDistratoValida = modalDistrato && dtDistratoModal >= modalDistrato.inicio_vigencia &&
+    dtDistratoModal <= DATA_REFERENCIA_OFICIAL;
+
   async function handleConfirmarDistrato(e: React.FormEvent) {
     e.preventDefault();
-    if (!modalDistrato) return;
+    if (!modalDistrato || !dataDistratoValida || enviandoDistrato) return;
     setFeedback(null);
     setEnviandoDistrato(true);
     try {
@@ -858,11 +705,12 @@ export function OperacoesClient({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1">
+                  <label htmlFor="assinatura" className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1">
                     Data de Assinatura (define política de alçada)
                   </label>
-                  <input
+                  <input id="assinatura"
                     type="date"
+                    max={DATA_REFERENCIA_OFICIAL}
                     required
                     value={dtAssinatura}
                     onChange={(e) => setDtAssinatura(e.target.value)}
@@ -870,15 +718,15 @@ export function OperacoesClient({
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-600 focus:outline-none"
                   />
                   <p className="text-[11px] text-slate-500 mt-1">
-                    Padrão: 30/11/2026. Antes de 01/07/2025 os tetos eram maiores (5% / 10%).
+                    Simulação até {formatDateBR(DATA_REFERENCIA_OFICIAL)}. Antes de 01/07/2025 os tetos eram maiores (5% / 10%).
                   </p>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1">
+                  <label htmlFor="valor-contrato" className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1">
                     Valor Proposto do Contrato (R$)
                   </label>
-                  <input
+                  <input id="valor-contrato"
                     type="number"
                     step="0.01"
                     min="0.01"
@@ -925,10 +773,10 @@ export function OperacoesClient({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1">
+                  <label htmlFor="pagamento" className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1">
                     Forma de Pagamento
                   </label>
-                  <select
+                  <select id="pagamento"
                     value={formaPagamento}
                     onChange={(e) =>
                       setFormaPagamento(
@@ -952,10 +800,10 @@ export function OperacoesClient({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1">
+                  <label htmlFor="corretor" className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1">
                     Corretor Responsável (apenas ativos)
                   </label>
-                  <select
+                  <select id="corretor"
                     value={idCorretor}
                     onChange={(e) => setIdCorretor(e.target.value)}
                     disabled={!podeVender}
@@ -1017,7 +865,7 @@ export function OperacoesClient({
                   <button
                     type="button"
                     disabled={!podeVender}
-                    onClick={() => setModoCliente("existente")}
+                    onClick={() => trocarModo("existente")}
                     className={cn(
                       "px-3 py-1 rounded-md text-xs font-semibold transition-colors",
                       modoCliente === "existente"
@@ -1030,7 +878,7 @@ export function OperacoesClient({
                   <button
                     type="button"
                     disabled={!podeVender}
-                    onClick={() => setModoCliente("novo")}
+                    onClick={() => trocarModo("novo")}
                     className={cn(
                       "px-3 py-1 rounded-md text-xs font-semibold transition-colors inline-flex items-center gap-1",
                       modoCliente === "novo"
@@ -1050,38 +898,44 @@ export function OperacoesClient({
                     <Search className="h-4 w-4 text-slate-400 absolute left-3 top-3" />
                     <input
                       type="text"
-                      value={termoCliente}
-                      onChange={(e) => setTermoCliente(e.target.value)}
+                      aria-label="Pesquisar comprador"
+                      value={busca.termo}
+                      onChange={(e) => busca.pesquisar(e.target.value)}
                       disabled={!podeVender}
                       placeholder="Buscar por nome, CPF (com ou sem pontos), telefone ou #ID..."
                       className="w-full rounded-lg border border-slate-300 pl-9 pr-3 py-2 text-sm focus:border-emerald-600 focus:outline-none"
                     />
                   </div>
                   <select
-                    value={idPessoaSel}
-                    onChange={(e) => setIdPessoaSel(Number(e.target.value))}
-                    disabled={!podeVender || listaClientes.length === 0}
+                    aria-label="Selecionar comprador"
+                    required
+                    value={busca.comprador?.id_pessoa ?? ""}
+                    onChange={(e) => busca.selecionar(Number(e.target.value))}
+                    disabled={!podeVender || !busca.pessoas.length}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm bg-white focus:border-emerald-600 focus:outline-none"
                   >
-                    {listaClientes.length === 0 ? (
-                      <option value={0}>Nenhum cliente encontrado para a busca</option>
-                    ) : (
-                      listaClientes.map((p) => (
-                        <option key={p.id_pessoa} value={p.id_pessoa}>
-                          #{p.id_pessoa} · {p.nome} — CPF: {formatCPF(p.cpf)} · {p.cidade}/{p.uf}
-                        </option>
-                      ))
-                    )}
+                    <option value="" disabled>Selecione o comprador</option>
+                    {busca.pessoas.map((p) => (
+                      <option key={p.id_pessoa} value={p.id_pessoa}>
+                        #{p.id_pessoa} · {p.nome} — CPF: {formatCPF(p.cpf)} · {p.cidade}/{p.uf}
+                      </option>
+                    ))}
                   </select>
+                  <p role="status" className="text-xs text-slate-600">
+                    {busca.estado === "buscando" ? "Buscando clientes…"
+                      : busca.estado === "erro" ? "Não foi possível buscar clientes. Tente novamente."
+                      : !busca.pessoas.length ? "Nenhum cliente encontrado para a busca"
+                      : "Escolha o cadastro na lista para confirmar o comprador."}
+                  </p>
                 </div>
               ) : (
                 <div className="space-y-4">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="sm:col-span-2">
-                      <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      <label htmlFor="novo-nome" className="block text-xs font-semibold text-slate-600 mb-1">
                         Nome Completo *
                       </label>
-                      <input
+                      <input id="novo-nome"
                         type="text"
                         required
                         value={novoNome}
@@ -1092,10 +946,10 @@ export function OperacoesClient({
                     </div>
 
                     <div>
-                      <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      <label htmlFor="novo-cpf" className="block text-xs font-semibold text-slate-600 mb-1">
                         CPF (11 dígitos numéricos — sem módulo 11)
                       </label>
-                      <input
+                      <input id="novo-cpf"
                         type="text"
                         value={novoCpf}
                         onChange={(e) => setNovoCpf(e.target.value)}
@@ -1105,10 +959,10 @@ export function OperacoesClient({
                     </div>
 
                     <div>
-                      <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      <label htmlFor="novo-telefone" className="block text-xs font-semibold text-slate-600 mb-1">
                         Telefone com DDD *
                       </label>
-                      <input
+                      <input id="novo-telefone"
                         type="text"
                         required
                         value={novoTelefone}
@@ -1119,10 +973,10 @@ export function OperacoesClient({
                     </div>
 
                     <div>
-                      <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      <label htmlFor="novo-cidade" className="block text-xs font-semibold text-slate-600 mb-1">
                         Cidade *
                       </label>
-                      <input
+                      <input id="novo-cidade"
                         type="text"
                         required
                         value={novoCidade}
@@ -1133,10 +987,10 @@ export function OperacoesClient({
 
                     <div className="grid grid-cols-2 gap-2">
                       <div>
-                        <label className="block text-xs font-semibold text-slate-600 mb-1">
+                        <label htmlFor="novo-uf" className="block text-xs font-semibold text-slate-600 mb-1">
                           UF *
                         </label>
-                        <select
+                        <select id="novo-uf"
                           value={novoUf}
                           onChange={(e) => setNovoUf(e.target.value)}
                           className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-sm bg-white"
@@ -1149,10 +1003,10 @@ export function OperacoesClient({
                         </select>
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-slate-600 mb-1">
+                        <label htmlFor="novo-origem" className="block text-xs font-semibold text-slate-600 mb-1">
                           Origem *
                         </label>
-                        <select
+                        <select id="novo-origem"
                           value={novoOrigem}
                           onChange={(e) => setNovoOrigem(e.target.value)}
                           className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-sm bg-white"
@@ -1207,14 +1061,10 @@ export function OperacoesClient({
                             </div>
                             <button
                               type="button"
-                              onClick={() => {
-                                setModoCliente("existente");
-                                setTermoCliente(String(dup.id_pessoa_canonico));
-                                setIdPessoaSel(dup.id_pessoa_canonico);
-                              }}
+                              onClick={() => trocarModo("existente", `#${dup.id_pessoa_canonico}`)}
                               className="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-xs"
                             >
-                              Usar cadastro #{dup.id_pessoa_canonico}
+                              Localizar cadastro #{dup.id_pessoa_canonico}
                             </button>
                           </div>
                         ))}
@@ -1236,23 +1086,26 @@ export function OperacoesClient({
               )}
             </div>
 
+            <section aria-label="Resumo da venda" className="rounded-xl bg-slate-50 p-4 text-sm space-y-1">
+              <h3 className="font-semibold text-slate-900">Confira antes de confirmar</h3>
+              <p>Comprador · {modoCliente === "novo"
+                ? `${novoNome.trim() || "Informe o nome"} (novo cadastro)`
+                : busca.comprador ? `#${busca.comprador.id_pessoa} · ${busca.comprador.nome}` : "Selecione um cliente"}</p>
+              <p>Unidade · {unidadeSelecionada?.identificador_completo ?? "Selecione uma unidade"}</p>
+              <p>Corretor · {corretor ? `#${corretor.id_corretor} · ${corretor.nome}` : "Sem corretor"}</p>
+              <p>Valor · {simulacao.valorValido ? formatBRL(simulacao.valorNum) : "Informe o valor"}</p>
+            </section>
+
             <div className="pt-4 border-t border-slate-100 flex items-center justify-end">
               <button
                 type="submit"
-                disabled={
-                  !podeVender ||
-                  !unidadeSelecionada ||
-                  !simulacao.valorValido ||
-                  simulacao.bloqueado10x ||
-                  (simulacao.acimaTabela && !confirmarAcimaTabela) ||
-                  enviandoVenda
-                }
+                disabled={!podeConfirmar}
                 className="rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-bold px-6 py-3 text-sm shadow-sm transition-colors"
               >
                 {enviandoVenda
                   ? "Processando transação..."
                   : simulacao.cabeNaAlcada
-                    ? "Confirmar Venda Direta (Nasce Ativo)"
+                    ? "Confirmar venda direta"
                     : "Registrar Venda Acima da Alçada (Reservar & Enviar p/ Aprovação)"}
               </button>
             </div>
@@ -1431,9 +1284,8 @@ export function OperacoesClient({
                 Fila de Vendas Aguardando Aprovação ({fila.length})
               </h2>
               <p className="text-xs text-slate-600 mt-0.5">
-                Regra literal do edital: tanto para <strong>aprovar</strong> quanto para{" "}
-                <strong>reprovar</strong>, o usuário não pode ter registrado a venda e precisa ter
-                alçada vigente na data de assinatura capaz de cobrir o desconto solicitado.
+                A decisão vale em {formatDateBR(DATA_REFERENCIA_OFICIAL)}. Para aprovar ou reprovar,
+                você precisa ter alçada suficiente na assinatura e ser diferente de quem registrou a venda.
               </p>
             </div>
             <span className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 shrink-0">
@@ -1708,11 +1560,7 @@ export function OperacoesClient({
                             }
                             onClick={() => {
                               setModalDistrato(c);
-                              setDtDistratoModal(
-                                c.dt_assinatura > DATA_REFERENCIA_OFICIAL
-                                  ? c.dt_assinatura
-                                  : DATA_REFERENCIA_OFICIAL
-                              );
+                              setDtDistratoModal(DATA_REFERENCIA_OFICIAL);
                               setMotivoDistratoModal("");
                             }}
                             className="rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 disabled:opacity-40 disabled:cursor-not-allowed text-red-700 font-semibold px-3 py-1.5 text-xs transition-colors"
@@ -1807,13 +1655,15 @@ export function OperacoesClient({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1">
-                  Data Efetiva do Distrato * (mín.: {formatDateBR(modalDistrato.dt_assinatura)})
+                <label htmlFor="data-distrato" className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1">
+                  Data efetiva do distrato * ({formatDateBR(modalDistrato.inicio_vigencia)} a {formatDateBR(DATA_REFERENCIA_OFICIAL)})
                 </label>
                 <input
+                  id="data-distrato"
                   type="date"
                   required
-                  min={modalDistrato.dt_assinatura}
+                  min={modalDistrato.inicio_vigencia}
+                  max={DATA_REFERENCIA_OFICIAL}
                   value={dtDistratoModal}
                   onChange={(e) => setDtDistratoModal(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-600 focus:outline-none"
@@ -1821,10 +1671,10 @@ export function OperacoesClient({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1">
+                <label htmlFor="motivo-distrato" className="block text-xs font-semibold uppercase tracking-wide text-slate-700 mb-1">
                   Motivo / Observação de Auditoria
                 </label>
-                <textarea
+                <textarea id="motivo-distrato"
                   rows={2}
                   value={motivoDistratoModal}
                   onChange={(e) => setMotivoDistratoModal(e.target.value)}
@@ -1843,7 +1693,7 @@ export function OperacoesClient({
                 </button>
                 <button
                   type="submit"
-                  disabled={enviandoDistrato}
+                  disabled={enviandoDistrato || !dataDistratoValida}
                   className="rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white font-bold px-5 py-2 text-xs shadow-sm"
                 >
                   {enviandoDistrato ? "Registrando Distrato..." : "Confirmar Distrato Definitivo"}

@@ -28,12 +28,12 @@ export function Alcadas({ alcadas }: Pick<DadosPainel, "alcadas">) {
       <Metricas itens={[
         { titulo: "Contratos irregulares", valor: formatInt(resumo.total), nota: (resumo.total - resumo.distratados) + " vigentes e " + resumo.distratados + " distratados", icone: FileWarning },
         { titulo: "Desconto concedido", valor: formatBRL(resumo.desconto), nota: "Total nos contratos irregulares", icone: BadgePercent },
-        { titulo: "Excedente da política", valor: formatBRL(resumo.excedente), nota: "Acima da maior alçada válida", icone: ShieldAlert },
+        { titulo: "Excedente da política", valor: formatBRL(resumo.excedente), nota: "Acima do maior teto dos envolvidos", icone: ShieldAlert },
         { titulo: "Excedente do registrador", valor: formatBRL(resumo.registrador), nota: "Acima do limite de quem vendeu", icone: CircleDollarSign },
       ]} />
       <Regras resumo="A auditoria usa a política vigente na assinatura e preserva desvios de contratos distratados.">
         <p>O desconto é a diferença entre o preço de tabela e o valor contratado. Acima da alçada do registrador, o contrato precisa de aprovação de outra pessoa com limite suficiente naquela data.</p>
-        <p>O excedente da política considera o maior limite entre o registrador e o aprovador distinto. O excedente do registrador considera apenas quem vendeu. Os dois medem partes do desconto total e não devem ser somados.</p>
+        <p>Comparamos o teto de quem registrou com o maior teto entre os participantes distintos. Um aprovador pode ter o maior teto e ainda assim ficar abaixo do desconto. Os excedentes não se somam. Arredondamos cada total depois de somar os valores sem arredondamento por contrato.</p>
         <p>Vendas pendentes e reprovadas ficam fora da contagem. Valores acima da tabela não reduzem o total de descontos.</p>
       </Regras>
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.85fr)_minmax(21rem,1fr)]">

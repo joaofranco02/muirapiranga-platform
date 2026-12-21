@@ -37,9 +37,9 @@ const NAV_ITEMS = [
   },
   {
     href: "/assistente",
-    label: "Assistente IA",
+    label: "Assistente",
     icon: Bot,
-    badge: "Fase 3",
+    badge: null,
   },
   {
     href: "/radar",

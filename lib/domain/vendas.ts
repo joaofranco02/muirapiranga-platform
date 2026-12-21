@@ -1,9 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { withImmediateTransaction } from "@/lib/db/connection";
+import { dataEfeito } from "./data-efeito";
 import {
   cleanDigits,
-  DATA_REFERENCIA_OFICIAL,
   formatBRL,
   formatCPF,
   formatDateBR,
@@ -12,10 +12,11 @@ import {
   normalizeTextKey,
 } from "@/lib/formatters";
 import { obterAlcadaNaData } from "./alcada";
+import { calcularDesconto, centavos } from "./desconto";
 import { gravarHistoricoAuditoria } from "./auditoria";
 import type { UsuarioPublico } from "./auth";
 import { AppError } from "./errors";
-import { gerarParcelasContrato } from "./parcelas";
+import { calcularPlano, gerarParcelasContrato } from "./parcelas";
 
 export const NovoClienteSchema = z.object({
   nome: z
@@ -54,15 +55,12 @@ export const NovoClienteSchema = z.object({
 export const RegistrarVendaSchema = z
   .object({
     id_unidade: z.coerce.number().int().positive("Selecione uma unidade válida."),
-    dt_assinatura: z
-      .string()
-      .trim()
-      .date("Data de assinatura inválida (use AAAA-MM-DD).")
-      .default(DATA_REFERENCIA_OFICIAL),
+    dt_assinatura: dataEfeito,
     valor_contrato: z.coerce
       .number()
       .finite()
-      .min(0.01, "O valor do contrato deve ser de pelo menos um centavo."),
+      .min(0.01, "O valor do contrato deve ser de pelo menos um centavo.")
+      .refine((valor) => Number.isSafeInteger(centavos(valor)), "Valor fora da faixa permitida."),
     forma_pagamento: z.enum([
       "À vista",
       "Financiamento bancário",
@@ -73,7 +71,8 @@ export const RegistrarVendaSchema = z
       .optional()
       .transform((v) => (typeof v === "number" ? v : null)),
     modo_cliente: z.enum(["existente", "novo"]),
-    id_pessoa: z.coerce.number().int().positive().optional().nullable(),
+    id_pessoa: z.union([z.number(), z.string().regex(/^\d+$/).transform(Number)])
+      .pipe(z.number().int().positive().safe()).optional().nullable(),
     novo_cliente: NovoClienteSchema.optional().nullable(),
     confirmar_acima_tabela: z.boolean().optional().default(false),
   })
@@ -206,7 +205,7 @@ export function registrarVenda(
   }
 
   const input = parsed.data;
-  const valorContrato = Math.round((input.valor_contrato + Number.EPSILON) * 100) / 100;
+  const valorContrato = centavos(input.valor_contrato) / 100;
 
   return withImmediateTransaction((db) => {
     // 1. Verifica disponibilidade estrita via vw_unidade_canonica dentro de BEGIN IMMEDIATE
@@ -243,6 +242,10 @@ export function registrarVenda(
       );
     }
 
+    if (valorContrato !== input.valor_contrato) {
+      throw new AppError(422, "CENTAVOS_INVALIDOS", "Informe o valor com até duas casas decimais.");
+    }
+
     if (valorContrato > unidade.preco_tabela && !input.confirmar_acima_tabela) {
       throw new AppError(
         422,
@@ -250,6 +253,15 @@ export function registrarVenda(
         `O valor do contrato (${formatBRL(valorContrato)}) é superior ao preço de tabela (${formatBRL(unidade.preco_tabela)}). Marque a confirmação explícita de venda acima da tabela para continuar.`
       );
     }
+
+    // Uma reserva também precisa ser aprovável sem criar parcelas inválidas.
+    const plano = {
+      forma_pagamento: input.forma_pagamento,
+      valor_contrato: valorContrato,
+      dt_assinatura: input.dt_assinatura,
+      dt_entrega_prevista: unidade.dt_entrega_prevista,
+    };
+    calcularPlano(plano);
 
     // 3. Valida corretor (apenas ativo = 1 ou venda direta NULL)
     let nomeCorretor: string | null = null;
@@ -336,14 +348,9 @@ export function registrarVenda(
     }
 
     const alcadaMaxPct = Number(politica.desconto_max_pct);
-    const descontoRs =
-      unidade.preco_tabela > valorContrato
-        ? Math.round((unidade.preco_tabela - valorContrato + Number.EPSILON) * 100) / 100
-        : 0;
-    const descontoPctRaw = ((unidade.preco_tabela - valorContrato) / unidade.preco_tabela) * 100.0;
-    const descontoPct = Math.round((descontoPctRaw + Number.EPSILON) * 10000) / 10000;
-
-    const cabeNaAlcada = descontoPctRaw <= alcadaMaxPct + 1e-9;
+    const desconto = calcularDesconto(unidade.preco_tabela, valorContrato);
+    const cabeNaAlcada = desconto.cabeNoTeto(alcadaMaxPct);
+    const { reais: descontoRs, percentual: descontoPct } = desconto;
     const situacaoContrato: "Ativo" | "Aguardando Aprovação" = cabeNaAlcada
       ? "Ativo"
       : "Aguardando Aprovação";
@@ -386,13 +393,7 @@ export function registrarVenda(
 
     let qtdParcelas = 0;
     if (cabeNaAlcada) {
-      const cronograma = gerarParcelasContrato(db, {
-        id_contrato: idContrato,
-        forma_pagamento: input.forma_pagamento,
-        valor_contrato: valorContrato,
-        dt_assinatura: input.dt_assinatura,
-        dt_entrega_prevista: unidade.dt_entrega_prevista,
-      });
+      const cronograma = gerarParcelasContrato(db, { id_contrato: idContrato, ...plano });
       qtdParcelas = cronograma.qtd_parcelas;
     }
 
