@@ -148,7 +148,7 @@ export function localizar(q: string, catalogo: Projeto[]): number[] | undefined 
   for (const m of q.matchAll(/\b(?:no|na|em) ([a-z]+)\b/g)) {
     const palavra = m[1];
     if (meses.includes(palavra) || locais.some((local) => local.split(" ").includes(palavra))) continue;
-    if (!/^(aberto|atraso|mora|estoque|carteira|total|conjunto|numero|valor|quantidade|painel|consolidado|mais|menos|vendas?|contratos?|parcelas?|que|todo|toda|cada|qual|reais|ano|mes|periodo|primeiro|segundo|terceiro|quarto|cenario|projeto|empreendimento|cidade|municipio|dia|dinheiro|situacao|aprovacao|assinatura|data|historico|unidades?|percentual|base|minimo|fila|ordem|casas?|lojas?|salas?|coberturas?)$/.test(palavra)) {
+    if (!/^(aberto|permuta|comparacao|maximo|atraso|mora|estoque|carteira|total|conjunto|numero|valor|quantidade|painel|consolidado|mais|menos|vendas?|contratos?|parcelas?|que|todo|toda|cada|qual|reais|ano|mes|periodo|primeiro|segundo|terceiro|quarto|cenario|projeto|empreendimento|cidade|municipio|dia|dinheiro|situacao|aprovacao|assinatura|data|historico|unidades?|percentual|base|minimo|fila|ordem|casas?|lojas?|salas?|coberturas?)$/.test(palavra)) {
       throw new Esclarecer("Confira o local ou o filtro. Informe um projeto ou uma cidade do catálogo.");
     }
   }

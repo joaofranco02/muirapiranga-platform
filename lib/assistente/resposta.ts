@@ -3,7 +3,7 @@ import type { SQLOutputValue } from "node:sqlite";
 import { z } from "zod";
 import { DATA_REFERENCIA_OFICIAL, formatBRL, formatDateBR, formatInt, formatPct } from "@/lib/formatters";
 import { motivos, percentual } from "@/lib/domain/indicadores";
-import { financeiro, grupos, type Evidencia, type Plano, type Projeto, type Resposta } from "./contratos";
+import { comparacoes, financeiro, grupos, type Evidencia, type Plano, type Projeto, type Resposta } from "./contratos";
 
 type Linha = Record<string, SQLOutputValue>;
 const n = (r: Linha, campo: string) => z.number().finite().parse(r[campo]);
@@ -17,6 +17,10 @@ function motivo(valor: SQLOutputValue) {
   return motivos[chave];
 }
 
+function quantidadePorPessoa(c: NonNullable<Plano["cardinalidade"]>) {
+  return `${comparacoes[c.comparacao]} ${formatInt(c.unidades)} ${c.unidades === 1 ? "unidade distinta" : "unidades distintas"}`;
+}
+
 function filtros(p: Plano, catalogo: Projeto[]) {
   const data = financeiro(p) ? "Vencimento" : p.metrica === "distratos" ? "Distrato" : "Assinatura";
   const lista = p.projetos.length ? catalogo.filter((c) => p.projetos.includes(c.id)).map((c) => c.nome) : ["Todos os projetos"];
@@ -25,6 +29,9 @@ function filtros(p: Plano, catalogo: Projeto[]) {
   if (p.tipo) lista.push(p.tipo);
   if (p.tipologias) lista.push(p.tipologias.join(" ou "));
   if (p.situacao) lista.push(p.situacao);
+  if (p.estados) lista.push(p.estados.join(" ou "));
+  if (p.vinculo) lista.push(p.vinculo === "com" ? "Com corretor" : "Sem corretor");
+  if (p.cardinalidade) lista.push("Por pessoa, " + quantidadePorPessoa(p.cardinalidade));
   if (p.motivo) lista.push(motivos[p.motivo]);
   if (p.pessoa) lista.push(`Pessoa #${p.pessoa}`);
   if (p.unidade) lista.push(`Unidade #${p.unidade}`);
@@ -71,6 +78,12 @@ function detalhar(p: Plano, resumo: Linha, linhas: Linha[]): Resultado {
   const grupo = grupos[p.grupo];
   const rotulo = (r: Linha) => p.grupo === "motivo" ? motivo(r.rotulo) : String(r.rotulo);
   if (p.metrica === "compradores") {
+    if (p.cardinalidade) return {
+      texto: `Há ${total} ${total === "1" ? "comprador" : "compradores"} com ${quantidadePorPessoa(p.cardinalidade)} no recorte.`,
+      destaques: [destaque("Compradores", total)],
+      colunas: ["Pessoa", "Unidades distintas"],
+      linhas: linhas.map((r) => [rotulo(r), formatInt(n(r, "unidades"))]),
+    };
     const pessoa = p.grupo === "pessoa";
     const recorrentes = formatInt(n(resumo, "recorrentes"));
     const brutos = formatInt(n(resumo, "brutos"));
@@ -154,6 +167,17 @@ function detalhar(p: Plano, resumo: Linha, linhas: Linha[]): Resultado {
     };
   }
   const estoque = p.metrica === "estoque";
+  if (estoque && p.grupo === "unidade") {
+    const situacao = total === "1"
+      ? `A situação efetiva da unidade ${rotulo(primeiro)} é ${primeiro.estado}.`
+      : `Há ${total} unidades no recorte. A tabela mostra a situação efetiva de cada unidade exibida.`;
+    return {
+      texto: `${situacao} O preço de tabela ${total === "1" ? "é" : "total é"} ${soma}.`,
+      destaques: [destaque("Unidades", total), destaque("Preço de tabela", soma)],
+      colunas: ["Unidade", "Situação efetiva", "Preço de tabela"],
+      linhas: linhas.map((r) => [rotulo(r), String(r.estado), moeda(r)]),
+    };
+  }
   const titulo = (estoque ? ["unidade", "unidades"] : p.metrica === "distratos" ? ["distrato", "distratos"] :
     p.metrica === "pendencias" ? ["contrato aguardando aprovação", "contratos aguardando aprovação"]
       : ["contrato vigente", "contratos vigentes"])[total === "1" ? 0 : 1];
@@ -161,19 +185,25 @@ function detalhar(p: Plano, resumo: Linha, linhas: Linha[]): Resultado {
   const ticket = dinheiro(valor / n(resumo, "total"));
   let texto = `O recorte inclui ${total} ${titulo} e soma ${soma} em ${valorLabel.toLowerCase()}.`;
   if (!estoque && total !== "1") texto += ` São ${formatInt(n(resumo, "unidades"))} unidades distintas, com ticket médio de ${ticket} por contrato.`;
-  if (n(resumo, "tamanho") > 1 || p.grupo === "corretor" || p.grupo === "unidade") {
+  const porImovel = p.criterio === "unidades";
+  const unidades = estoque ? total : formatInt(n(resumo, "unidades"));
+  if (porImovel) texto = `Foram vendidas ${unidades} unidades distintas em ${total} ${titulo}, somando ${soma}.`;
+  if (n(resumo, "tamanho") > 1 || p.grupo === "corretor") {
     const primeiroValor = p.criterio === "ticket" ? dinheiro(n(primeiro, "media")) : moeda(primeiro);
-    texto += ` O primeiro resultado por ${criterios[p.criterio]} é ${grupo.toLowerCase()} ${rotulo(primeiro)} (${numero(primeiro)} registros, ${primeiroValor}).`;
+    const quantidade = porImovel ? n(primeiro, "imoveis") : p.criterio === "clientes" ? n(primeiro, "clientes") : n(primeiro, "quantidade");
+    const item = porImovel ? "unidade" : p.criterio === "clientes" ? "pessoa" : "registro";
+    texto += ` O primeiro resultado por ${criterios[p.criterio]} é ${grupo.toLowerCase()} ${rotulo(primeiro)} (${formatInt(quantidade)} ${item}${quantidade === 1 ? "" : "s"}, ${primeiroValor}).`;
   }
   return {
     texto,
-    destaques: [destaque(estoque ? "Unidades" : "Contratos", total), destaque(valorLabel, soma), destaque(estoque ? "Preço médio" : "Ticket médio", ticket)],
-    colunas: [grupo, "Quantidade", valorLabel, ...(!estoque ? ["Ticket médio", "Pessoas"] : [])],
-    linhas: linhas.map((r) => [rotulo(r), numero(r), moeda(r), ...(!estoque ? [dinheiro(n(r, "media")), formatInt(n(r, "clientes"))] : [])]),
+    destaques: porImovel ? [destaque("Unidades distintas", unidades), destaque("Contratos", total), destaque(valorLabel, soma)]
+      : [destaque(estoque ? "Unidades" : "Contratos", total), destaque(valorLabel, soma), destaque(estoque ? "Preço médio" : "Ticket médio", ticket)],
+    colunas: [grupo, "Quantidade", valorLabel, ...(!estoque ? ["Ticket médio", "Pessoas", "Unidades distintas"] : [])],
+    linhas: linhas.map((r) => [rotulo(r), numero(r), moeda(r), ...(!estoque ? [dinheiro(n(r, "media")), formatInt(n(r, "clientes")), formatInt(n(r, "imoveis"))] : [])]),
   };
 }
 
-const criterios = { valor: "valor", quantidade: "quantidade", clientes: "pessoas", percentual: "percentual", ticket: "ticket médio", recorrentes: "recorrência" };
+const criterios = { unidades: "unidades distintas", valor: "valor", quantidade: "quantidade", clientes: "pessoas", percentual: "percentual", ticket: "ticket médio", recorrentes: "recorrência" };
 
 export function responder(p: Plano, catalogo: Projeto[], consulta: Pick<Evidencia, "sql" | "parametros">, rows: Linha[]): Resposta {
   const resumo = rows[0];

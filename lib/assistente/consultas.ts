@@ -48,6 +48,11 @@ function condicoes(p: Plano, data: string, parametros: Parametro[]) {
     partes.push(`${data} BETWEEN ? AND ?`);
     parametros.push(p.periodo.inicio, p.periodo.fim);
   }
+  if (p.estados) {
+    partes.push(`situacao_efetiva IN (${p.estados.map(() => "?").join(", ")})`);
+    parametros.push(...p.estados);
+  }
+  if (p.vinculo) partes.push(p.vinculo === "sem" ? "id_corretor IS NULL" : "id_corretor IS NOT NULL");
   igual("tipo", p.tipo);
   igual("id_pessoa_canonico", p.pessoa);
   igual("id_corretor", p.corretor);
@@ -120,7 +125,21 @@ function carteira(p: Plano, parametros: Parametro[]): Consulta {
   };
 }
 
-function compradores(base: string, p: Plano): Consulta {
+function compradores(base: string, p: Plano, parametros: Parametro[]): Consulta {
+  if (p.cardinalidade) {
+    const { comparacao, unidades } = p.cardinalidade;
+    const operador = { igual: "=", minimo: ">=", maximo: "<=" }[comparacao];
+    parametros.push(unidades);
+    return {
+      base: base + `, pessoas AS (
+        SELECT id_pessoa_canonico, COUNT(DISTINCT id_unidade) AS unidades
+        FROM base GROUP BY id_pessoa_canonico HAVING COUNT(DISTINCT id_unidade) ${operador} ?
+      )`,
+      resumo: "SELECT COUNT(*) AS total FROM pessoas",
+      grupos: "SELECT '#' || id_pessoa_canonico AS rotulo, unidades FROM pessoas",
+      ordem: "unidades",
+    };
+  }
   // Contagem por cadastro e por pessoa. Reagregar o consolidado evita somar clientes de projetos diferentes.
   return {
     base: base + `, pessoas AS (
@@ -148,7 +167,7 @@ function contratos(p: Plano, parametros: Parametro[]): Consulta {
   if (p.metrica === "desvios") condicao = "eh_irregular_alcada = 1";
   if (p.metrica === "distratos") condicao = "situacao_efetiva = 'Distratado'";
   if (p.metrica === "pendencias") condicao = "situacao_efetiva = 'Aguardando Aprovação'";
-  if (p.grupo === "corretor" && p.metrica === "vendas") condicao += " AND id_corretor IS NOT NULL";
+  if (p.grupo === "corretor" && p.metrica === "vendas" && !p.vinculo) condicao += " AND id_corretor IS NOT NULL";
 
   const base = `base AS MATERIALIZED (
     SELECT id_contrato, id_projeto, nome_projeto, id_unidade, id_pessoa_canonico,
@@ -160,7 +179,7 @@ function contratos(p: Plano, parametros: Parametro[]): Consulta {
            CAST(ROUND(${p.metrica === "desvios" ? "desconto_rs" : "valor_contrato"} * 100) AS INTEGER) AS centavos
     FROM vw_contrato_canonico WHERE ${condicao}${condicoes(p, data, parametros)}
   )`;
-  if (p.metrica === "compradores") return compradores(base, p);
+  if (p.metrica === "compradores") return compradores(base, p, parametros);
   return {
     base,
     resumo: `SELECT COUNT(*) AS total, COALESCE(SUM(centavos), 0) AS valor_total,
@@ -169,13 +188,14 @@ function contratos(p: Plano, parametros: Parametro[]): Consulta {
         ROUND(TOTAL(excedente_maior), 2) AS maior, COUNT(DISTINCT id_projeto) AS projetos,
         COUNT(DISTINCT id_corretor) AS corretores` : ""} FROM base`,
     grupos: `SELECT ${rotulo(p)} AS rotulo, COUNT(*) AS quantidade, SUM(centavos) AS valor,
-      AVG(centavos) AS media, COUNT(DISTINCT id_pessoa_canonico) AS clientes
+      AVG(centavos) AS media, COUNT(DISTINCT id_pessoa_canonico) AS clientes,
+      COUNT(DISTINCT id_unidade) AS imoveis
       ${p.metrica === "desvios" ? ", ROUND(SUM(excedente_reg), 2) AS excesso" : ""}
       ${p.metrica === "desvios" && p.grupo === "contrato"
         ? ", MIN(conformidade_alcada) AS motivo, MIN(id_corretor) AS corretor" : ""}
       FROM base b GROUP BY rotulo`,
     ordem: p.criterio === "quantidade" ? "quantidade" : p.criterio === "clientes" ? "clientes"
-      : p.criterio === "ticket" ? "media" : "valor",
+      : p.criterio === "ticket" ? "media" : p.criterio === "unidades" ? "imoveis" : "valor",
   };
 }
 
@@ -188,6 +208,7 @@ function estoque(p: Plano, parametros: Parametro[]): Consulta {
     )`,
     resumo: "SELECT COUNT(*) AS total, COALESCE(SUM(centavos), 0) AS valor_total FROM base",
     grupos: `SELECT ${rotulo(p)} AS rotulo, COUNT(*) AS quantidade, SUM(centavos) AS valor
+             ${p.grupo === "unidade" ? ", MIN(situacao_efetiva) AS estado" : ""}
              FROM base b GROUP BY rotulo`,
     ordem: p.criterio === "valor" ? "valor" : "quantidade",
   };

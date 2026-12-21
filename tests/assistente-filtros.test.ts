@@ -68,3 +68,86 @@ test("datas inválidas, incompletas e períodos conflitantes exigem confirmaçã
     assert.equal(r.evidencia, undefined);
   }
 });
+
+test("vínculos de corretor particionam cada período em contagem e valor", (t) => {
+  const { db } = ambiente(t);
+  for (const ano of ["2024", "2025", "2026"]) {
+    const todas = consultar(`Quantas vendas durante ${ano}?`);
+    const a = consultarAssistente({ pergunta: "E sem corretor?", contexto: todas.plano });
+    const b = consultar("E com corretor?", todas.plano);
+    const ref = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(ROUND(valor_contrato*100)),0) valor
+      FROM vw_contrato_canonico WHERE venda_vigente=1 AND id_corretor IS NULL
+      AND substr(dt_assinatura,1,4)=?`).get(ano);
+    assert.ok(a.evidencia);
+    const sem = db.prepare(a.evidencia.sql).get(...a.evidencia.parametros);
+    assert.equal(sem?.total, ref?.n);
+    assert.equal(sem?.valor_total, ref?.valor);
+    assert.equal(a.tipo, ref?.n ? "resposta" : "vazio");
+    for (const campo of ["total", "valor_total"]) {
+      assert.equal(Number(sem?.[campo]) + Number(b.dados[0][campo]), todas.dados[0][campo]);
+    }
+    assert.equal(consultar(`Vendas por corretor em ${ano}`).dados[0].total, b.dados[0].total);
+  }
+  const lista = consultar("Quais vendas não possuem corretor?");
+  assert.equal(lista.plano.grupo, "contrato");
+  for (const [rotulo] of lista.linhas) {
+    const id = Number(rotulo.split(" ")[0].slice(1));
+    assert.equal(db.prepare("SELECT id_corretor FROM contrato WHERE id_contrato=?").get(id)?.id_corretor, null);
+  }
+});
+
+test("a ordenação e a medida sobrevivem ao esclarecimento e à mudança de cidade", (t) => {
+  const { db } = ambiente(t);
+  const inicial = consultarAssistente({ pergunta: "Quais empreendimentos venderam menos em 2025?" });
+  assert.equal(inicial.tipo, "esclarecimento");
+  assert.equal(inicial.evidencia, undefined);
+  for (const medida of ["quantidade", "valor"]) {
+    const r = consultar("Por " + medida, inicial.contexto);
+    const esperados = db.prepare(`SELECT nome_projeto, COUNT(*) quantidade, SUM(ROUND(valor_contrato*100)) valor
+      FROM vw_contrato_canonico WHERE venda_vigente=1 AND substr(dt_assinatura,1,4)=?
+      GROUP BY nome_projeto ORDER BY ${medida === "valor" ? "valor" : "quantidade"} ASC, nome_projeto`).all("2025");
+    assert.deepEqual(r.linhas.map(([nome]) => nome), esperados.map((p) => p.nome_projeto));
+    const local = consultar("E em Belém?", r.plano);
+    assert.equal(local.plano.ordem, "asc");
+    assert.equal(local.plano.criterio, medida);
+    assert.deepEqual(local.linhas.map(([nome]) => nome), esperados.filter((x) =>
+      db.prepare("SELECT cidade FROM projeto WHERE nome=?").get(x.nome_projeto)?.cidade === "Belém").map((p) => p.nome_projeto));
+  }
+  const cidade = consultar("Qual município tem o maior número de clientes em atraso há mais de 45 dias?");
+  const ref = db.prepare(`SELECT cidade, COUNT(DISTINCT id_pessoa_canonico) n FROM vw_parcela_canonica
+    JOIN vw_projeto_canonico USING(id_projeto) WHERE dias_atraso_ref>45 AND saldo_aberto>0
+    GROUP BY cidade ORDER BY n DESC, cidade LIMIT 1`).get();
+  assert.equal(cidade.linhas[0][0], ref?.cidade);
+  assert.equal(cidade.linhas[0][2], String(ref?.n));
+});
+
+test("compradores são filtrados por imóveis distintos antes do limite visual", (t) => {
+  const { db } = ambiente(t);
+  const porPessoa = db.prepare(`SELECT id_pessoa_canonico, COUNT(DISTINCT id_unidade) n
+    FROM vw_contrato_canonico WHERE venda_vigente=1 GROUP BY id_pessoa_canonico`).all();
+  for (const [termo, minimo, maximo] of [
+    ["exatamente três", 3, 3], ["pelo menos 2", 2, Infinity], ["mais de uma", 2, Infinity],
+    ["no máximo duas", 1, 2], ["duas", 2, 2],
+  ] as const) {
+    const r = consultar(`Quantos compradores adquiriram ${termo} unidades?`);
+    const pessoas = porPessoa.filter(({ n }) => Number(n) >= minimo && Number(n) <= maximo);
+    assert.equal(r.valores[0], formatInt(pessoas.length));
+    assert.equal(r.plano.limite, 15);
+    assert.ok(r.dados.every((l) => pessoas.some((p) => "#" + p.id_pessoa_canonico === l.rotulo && p.n === l.unidades)));
+  }
+});
+
+test("estoque combina estados e mostra a situação reconciliada inclusive nos conflitos do legado", (t) => {
+  const { db } = ambiente(t);
+  const r = consultar("Quantas unidades reservadas ou em permuta há em Manaus?");
+  const ref = db.prepare(`SELECT COUNT(*) n FROM vw_unidade_canonica JOIN vw_projeto_canonico USING(id_projeto)
+    WHERE cidade=? AND situacao_efetiva IN (?,?)`).get("Manaus", "Reservada", "Permuta");
+  assert.equal(r.dados[0].total, ref?.n);
+  for (const id of [202, 330, 358]) {
+    const u = consultar(`Como está a unidade #${id}?`);
+    const estado = db.prepare("SELECT situacao_efetiva s FROM vw_unidade_canonica WHERE id_unidade=?").get(id)?.s;
+    assert.equal(u.linhas[0][1], estado);
+    assert.ok(u.texto.includes(String(estado)));
+    assert.doesNotMatch(u.texto, /\b1 registros\b/);
+  }
+});
