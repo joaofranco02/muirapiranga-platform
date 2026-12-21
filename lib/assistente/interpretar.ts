@@ -1,6 +1,6 @@
 import { normalizeTextKey } from "@/lib/formatters";
 import { financeiro, MAX_LINHAS, planoSchema, type Entrada, type Plano, type Projeto, type Resposta } from "./contratos";
-import { Esclarecer, lerPeriodo, lerTipologias, localizar } from "./filtros";
+import { Esclarecer, HISTORICO, lerPeriodo, lerTipologias, localizar, somenteFuturos, vencimentos } from "./filtros";
 
 const recusa: Resposta = {
   tipo: "recusa",
@@ -67,7 +67,8 @@ function metrica(q: string): Plano["metrica"] | undefined {
       /por que|porque|diferenca|duplic|soma.*total|mais de um projeto|mais de um empreendimento/.test(q) &&
       /inadimpl|atras|pessoas|clientes|somam|soma/.test(q)) return "sobreposicao";
   if (/inadimpl|atras|devedores|em mora|vencid.*dias|parcelas?.*(?:acima de|mais de) \d+ dias|baixas? (?:com data (?:e )?)?sem valor|cenario conservador/.test(q)) return "atraso";
-  if (/vencid/.test(q)) return "vencida";
+  if (vencimentos(q)) return "aberta";
+  if (/vencid|ja venceu|ja venceram/.test(q)) return "vencida";
   if (/carteira|abert[oa]s?|receber|saldo devedor|parcelas?|vencimento/.test(q)) return "aberta";
   if (/alcada|irregular|desvio|fora da politica|sem aprova|autoaprov|sem aprovador/.test(q)) return "desvios";
   if (/distrat/.test(q)) return "distratos";
@@ -125,7 +126,7 @@ function interpretar({ pergunta, contexto }: Entrada, catalogo: Projeto[]): Plan
   const ranking = /\b(melhor|melhores|pior|piores|quem vendeu mais|quem vendeu menos)\b/.test(q) && grupo === "corretor";
   const retomarRanking = ranking && contexto?.metrica === "vendas" && contexto.grupo === "corretor";
   const continuacao = contexto && (retomarRanking || (!ranking && (/^(e |agora |so |apenas |somente |nesse |neste |desses |entre |por |em |no |na |quais deles|se )/.test(q)
-    || (!identificada && !!grupo) || !!contexto.classificacao)));
+    || (!identificada && !!grupo) || !!contexto.classificacao || !!contexto.inicioPendente)));
   const anterior = continuacao ? contexto : undefined;
   const comparar = /baixas? (?:com data (?:e )?)?sem valor|compar.*cenario/.test(q);
   let medida = identificada ?? anterior?.metrica;
@@ -194,6 +195,20 @@ function interpretar({ pergunta, contexto }: Entrada, catalogo: Projeto[]): Plan
   const periodo = lerPeriodo(q, financeiro(p), herdar?.periodo);
   const todos = /todo (?:o )?(?:periodo|historico)|todos os anos|desde o inicio|sem periodo/.test(q);
   p.periodo = todos ? undefined : periodo ?? herdar?.periodo;
+
+  const selecao = vencimentos(q);
+  if (medida === "aberta" && (p.periodo?.inicio === HISTORICO && periodo || herdar?.inicioPendente || selecao)) {
+    if (!p.periodo || p.periodo.inicio !== HISTORICO) {
+      throw new Esclarecer("Informe o limite final de vencimento usando “até” seguido de uma data, mês ou ano.");
+    }
+    if (!selecao) {
+      const parcial = planoSchema.safeParse({ ...p, inicioPendente: true });
+      if (!parcial.success) throw new Esclarecer("Confira os códigos e as datas de vencimento.");
+      return { tipo: "esclarecimento", contexto: parcial.data,
+        texto: "Quer incluir os vencidos em aberto até o fim do período ou só o que está a vencer após 30/11/2026?" };
+    }
+    if (selecao === "futuros") p.periodo = somenteFuturos(p.periodo.fim);
+  }
 
   if (ranking || herdar?.classificacao) {
     const faltaCriterio = (ranking ? !retomarRanking || !!herdar?.classificacao : herdar?.classificacao !== "periodo") && !criterio;

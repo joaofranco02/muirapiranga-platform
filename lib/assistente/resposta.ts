@@ -1,3 +1,4 @@
+import { HISTORICO } from "./filtros";
 import type { SQLOutputValue } from "node:sqlite";
 import { z } from "zod";
 import { DATA_REFERENCIA_OFICIAL, formatBRL, formatDateBR, formatInt, formatPct } from "@/lib/formatters";
@@ -19,7 +20,8 @@ function motivo(valor: SQLOutputValue) {
 function filtros(p: Plano, catalogo: Projeto[]) {
   const data = financeiro(p) ? "Vencimento" : p.metrica === "distratos" ? "Distrato" : "Assinatura";
   const lista = p.projetos.length ? catalogo.filter((c) => p.projetos.includes(c.id)).map((c) => c.nome) : ["Todos os projetos"];
-  if (p.periodo) lista.push(`${data} de ${formatDateBR(p.periodo.inicio)} a ${formatDateBR(p.periodo.fim)}`);
+  if (p.periodo?.inicio === HISTORICO) lista.push(`${data} até ${formatDateBR(p.periodo.fim)}`);
+  else if (p.periodo) lista.push(`${data} de ${formatDateBR(p.periodo.inicio)} a ${formatDateBR(p.periodo.fim)}`);
   if (p.tipo) lista.push(p.tipo);
   if (p.tipologias) lista.push(p.tipologias.join(" ou "));
   if (p.situacao) lista.push(p.situacao);

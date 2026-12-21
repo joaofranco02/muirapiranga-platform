@@ -38,24 +38,59 @@ export function lerTipologias(q: string): Plano["tipologias"] {
   return resultado;
 }
 
+export const HISTORICO = "0001-01-01";
+
+export function vencimentos(q: string) {
+  const futuros = /\b(?:a vencer|futur[ao]s?|sem (?:os |as )?vencid[ao]s?|exclu(?:indo|a) (?:os |as )?vencid[oa]s?)\b/.test(q);
+  const incluir = /\b(?:inclu(?:a|indo|sive|ir)|com|considere) (?:os |as )?(?:saldos? |parcelas? )?vencid[oa]s?\b/.test(q);
+  if (futuros && incluir) throw new Esclarecer("Escolha incluir os vencidos ou somente os vencimentos futuros.");
+  if (futuros) return "futuros";
+  if (incluir) return "incluir";
+}
+
+export function somenteFuturos(fim: string) {
+  const dia = new Date(DATA_REFERENCIA_OFICIAL);
+  dia.setUTCDate(dia.getUTCDate() + 1);
+  return faixa(dia.toISOString().slice(0, 10), fim);
+}
+
+function intervalo(inicio: string, fim: string, q: string, carteira: boolean) {
+  const desde = /\b(desde|a partir de)\b/.test(q);
+  const ate = /\bate\b/.test(q);
+  if (desde && ate) throw new Esclarecer("Informe as duas datas do intervalo, com dia, mês e ano.");
+  if (carteira && desde) throw new Esclarecer("Até qual data de vencimento? Informe as duas datas para delimitar as parcelas futuras.");
+  if (desde) return faixa(inicio, DATA_REFERENCIA_OFICIAL);
+  if (ate) return faixa(HISTORICO, fim);
+  return faixa(inicio, fim);
+}
+
 export function lerPeriodo(q: string, carteira: boolean, anterior?: Plano["periodo"]): Plano["periodo"] {
+  q = q.replace(/\b(?:ate|desde|a partir de) \d+ dias?\b|desde o inicio|(?:menor|maior) ate [oa] (?:menor|maior)/g, "");
+  if (/\b(?:antes de|depois de|apos|anterior a|posterior a)\b|\d+\/\d{1,2}(?![\d/])|\b\d{4}-\d{1,2}(?![\d-])/.test(q)) {
+    throw new Esclarecer("Confirme as datas inclusivas de início e fim com dia, mês e ano.");
+  }
   if (/\b(ontem|hoje|amanha|atualmente|semana|passad[oa]|ultimos?|ultimas?|este ano|este mes|neste mes|bimestre)\b/.test(q)) {
     throw new Esclarecer("Informe um ano, mês e ano ou intervalo de datas. A referência é fixa em 30/11/2026.");
   }
-  const datas = Array.from(q.matchAll(/\b(?:(\d{1,2})\/(\d{1,2})\/(\d{4})|(\d{4})-(\d\d)-(\d\d))\b/g),
+  const data = /\b(?:(\d{1,2})\/(\d{1,2})\/(\d{4})|(\d{4})-(\d\d)-(\d\d))\b/g;
+  const datas = Array.from(q.matchAll(data),
     ([, d, m, a, iso, mes, dia]) => iso ? `${iso}-${mes}-${dia}` : `${a}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`);
   if (datas.length) {
-    if (datas.length > 2) throw new Esclarecer("Use um único intervalo de datas por pergunta.");
-    if (carteira && datas.length === 1 && !/vencimento|vencem|venceram|vencendo/.test(q)) {
+    const resto = q.replace(data, "data");
+    if (datas.length > 2 || /(?<!#)\b\d{4}\b/.test(resto) || meses.some((m) => resto.split(" ").includes(m))) {
+      throw new Esclarecer("Use um único intervalo de datas por pergunta.");
+    }
+    if (datas.length === 2) {
+      if (!/\bdata (?:a|ate|e) data\b/.test(resto) || /\bdata e data\b/.test(resto) && !/\bentre data\b/.test(resto)) {
+        throw new Esclarecer("Use de dia/mês/ano a dia/mês/ano para confirmar o intervalo.");
+      }
+      return faixa(datas[0], datas[1]);
+    }
+    if (carteira && !/vencimento|vencem|venceram|vencendo|receber ate|a vencer/.test(q)) {
       if (datas[0] === DATA_REFERENCIA_OFICIAL) return;
       throw new Esclarecer("A posição da carteira está fixada em 30/11/2026. Quer filtrar pela data de vencimento?");
     }
-    const desde = /\b(desde|a partir de)\b/.test(q);
-    if (datas.length === 1 && desde && carteira) {
-      throw new Esclarecer("Indique as duas datas de vencimento para incluir ou excluir parcelas futuras.");
-    }
-    return faixa(datas.length === 1 && /\bate\b/.test(q) ? "0001-01-01" : datas[0],
-      datas[1] ?? (desde ? DATA_REFERENCIA_OFICIAL : datas[0]));
+    return intervalo(datas[0], datas[0], q, carteira);
   }
 
   const anos: string[] = q.match(/(?<!#)\b(?:19|20)\d{2}\b/g) ?? [];
@@ -65,8 +100,8 @@ export function lerPeriodo(q: string, carteira: boolean, anterior?: Plano["perio
   if (!anos.length && anterior && anterior.inicio.slice(0, 4) === anterior.fim.slice(0, 4) && (parte || nomes.length)) {
     anos.push(anterior.inicio.slice(0, 4));
   }
-  if (anos.length === 0 && !nomes.length && !numeroMes && !parte && !/\b(trimestre|semestre)\b/.test(q)) return;
-  if (anos.length !== 1 || nomes.length > 1 || (parte && nomes.length)) {
+  if (!anos.length && !nomes.length && !parte && !/\b(trimestre|semestre|desde|ate|durante|a partir de)\b/.test(q)) return;
+  if (anos.length !== 1 || nomes.length > 1 || (parte && nomes.length) || (q.match(/\b(?:semestre|trimestre)\b/g)?.length ?? 0) > 1 || (numeroMes && nomes.length)) {
     throw new Esclarecer("Qual é o período? Informe um único ano, mês com ano ou duas datas completas.");
   }
   if (carteira && /\b(posicao|data base|saldo em \d{4}|carteira (?:em aberto )?em \d{4})\b/.test(q) && !/venciment/.test(q)) {
@@ -85,7 +120,7 @@ export function lerPeriodo(q: string, carteira: boolean, anterior?: Plano["perio
     throw new Esclarecer("Qual trimestre ou semestre do ano?");
   }
   if (ini < 1 || fim > 12) throw new Esclarecer("O período indicado é inválido.");
-  return faixa(`${ano}-${String(ini).padStart(2, "0")}-01`, new Date(Date.UTC(Number(ano), fim, 0)).toISOString().slice(0, 10));
+  return intervalo(`${ano}-${String(ini).padStart(2, "0")}-01`, new Date(Date.UTC(Number(ano), fim, 0)).toISOString().slice(0, 10), q, carteira);
 }
 
 export function localizar(q: string, catalogo: Projeto[]): number[] | undefined {

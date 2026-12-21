@@ -27,6 +27,7 @@ export const planoSchema = z.object({
   limite: z.number().int().min(1).max(MAX_LINHAS),
   projetos: z.array(id).max(100),
   periodo: periodo.optional(),
+  inicioPendente: z.literal(true).optional(),
   dias: z.number().int().min(0).max(3650),
   tipo: z.enum(["Mensal", "Entrada", "Chaves"]).optional(),
   tipologias: z.array(z.enum(tipologias)).min(1).max(tipologias.length).optional(),
