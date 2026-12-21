@@ -9,7 +9,6 @@ import {
   ClipboardCheck,
   History,
   LogOut,
-  Radar,
   Shield,
 } from "lucide-react";
 import type { UsuarioPublico } from "@/lib/domain/auth";
@@ -21,31 +20,21 @@ const NAV_ITEMS = [
     href: "/operacoes",
     label: "Operações & Escrita",
     icon: ClipboardCheck,
-    badge: null,
   },
   {
     href: "/historico",
     label: "Histórico de Auditoria",
     icon: History,
-    badge: null,
   },
   {
     href: "/analitico",
     label: "Painel Analítico",
     icon: BarChart3,
-    badge: null,
   },
   {
     href: "/assistente",
     label: "Assistente",
     icon: Bot,
-    badge: null,
-  },
-  {
-    href: "/radar",
-    label: "Radar & Cobrança",
-    icon: Radar,
-    badge: "Fase 3",
   },
 ];
 
@@ -134,16 +123,6 @@ export function AppShell({
                 >
                   <Icon className="h-4 w-4" />
                   <span>{item.label}</span>
-                  {item.badge && (
-                    <span
-                      className={cn(
-                        "text-[10px] px-1.5 py-0.2 rounded font-medium",
-                        active ? "bg-emerald-800 text-emerald-100" : "bg-slate-800 text-slate-400"
-                      )}
-                    >
-                      {item.badge}
-                    </span>
-                  )}
                 </Link>
               );
             })}
