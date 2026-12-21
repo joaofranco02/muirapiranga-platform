@@ -1,8 +1,9 @@
+import { HISTORICO } from "./filtros";
 import type { SQLOutputValue } from "node:sqlite";
 import { z } from "zod";
 import { DATA_REFERENCIA_OFICIAL, formatBRL, formatDateBR, formatInt, formatPct } from "@/lib/formatters";
 import { motivos, percentual } from "@/lib/domain/indicadores";
-import { financeiro, grupos, type Evidencia, type Plano, type Projeto, type Resposta } from "./contratos";
+import { comparacoes, financeiro, grupos, type Evidencia, type Plano, type Projeto, type Resposta } from "./contratos";
 
 type Linha = Record<string, SQLOutputValue>;
 const n = (r: Linha, campo: string) => z.number().finite().parse(r[campo]);
@@ -16,13 +17,24 @@ function motivo(valor: SQLOutputValue) {
   return motivos[chave];
 }
 
+function quantidadePorPessoa(c: NonNullable<Plano["cardinalidade"]>) {
+  return `${comparacoes[c.comparacao]} ${formatInt(c.unidades)} ${c.unidades === 1 ? "unidade distinta" : "unidades distintas"}`;
+}
+
 function filtros(p: Plano, catalogo: Projeto[]) {
   const data = financeiro(p) ? "Vencimento" : p.metrica === "distratos" ? "Distrato" : "Assinatura";
   const lista = p.projetos.length ? catalogo.filter((c) => p.projetos.includes(c.id)).map((c) => c.nome) : ["Todos os projetos"];
-  if (p.periodo) lista.push(`${data} de ${formatDateBR(p.periodo.inicio)} a ${formatDateBR(p.periodo.fim)}`);
+  if (p.periodo?.inicio === HISTORICO) lista.push(`${data} até ${formatDateBR(p.periodo.fim)}`);
+  else if (p.periodo) lista.push(`${data} de ${formatDateBR(p.periodo.inicio)} a ${formatDateBR(p.periodo.fim)}`);
   if (p.tipo) lista.push(p.tipo);
   if (p.tipologias) lista.push(p.tipologias.join(" ou "));
   if (p.situacao) lista.push(p.situacao);
+  if (p.vendaDupla) lista.push("Mais de uma venda vigente");
+  if (p.parciais) lista.push("Pagamento parcial");
+  if (p.acimaAlcada) lista.push("Acima da alçada do registrador");
+  if (p.estados) lista.push(p.estados.join(" ou "));
+  if (p.vinculo) lista.push(p.vinculo === "com" ? "Com corretor" : "Sem corretor");
+  if (p.cardinalidade) lista.push("Por pessoa, " + quantidadePorPessoa(p.cardinalidade));
   if (p.motivo) lista.push(motivos[p.motivo]);
   if (p.pessoa) lista.push(`Pessoa #${p.pessoa}`);
   if (p.unidade) lista.push(`Unidade #${p.unidade}`);
@@ -31,7 +43,7 @@ function filtros(p: Plano, catalogo: Projeto[]) {
   if (p.corretor) lista.push(`Corretor #${p.corretor}`);
   if (financeiro(p)) {
     lista.push(({ padrao: "Cenário padrão", conservador: "Cenário conservador", comparar: "Comparação de cenários" })[p.cenario]);
-    if (["atraso", "sobreposicao"].includes(p.metrica)) lista.push(`Mais de ${p.dias} dias`);
+    if (["atraso", "sobreposicao"].includes(p.metrica)) lista.push(p.diasMax ? `De ${p.dias + 1} a ${p.diasMax} dias` : `Mais de ${p.dias} dias`);
   }
   return lista;
 }
@@ -46,6 +58,10 @@ function premissas(p: Plano) {
     identidade,
   ];
   if (p.metrica === "estoque") return ["A situação efetiva prioriza reservas por aprovação pendente e vendas vigentes. O valor é o preço de tabela."];
+  if (p.metrica === "descontos") return [
+    "Descontos positivos em contratos fechados, inclusive os posteriormente distratados. Ágios e erros de escala não reduzem o total.",
+    "Acima da alçada do registrador inclui aprovações válidas e irregularidades. A política é a vigente na assinatura.",
+  ];
   if (p.metrica === "desvios") return [
     "A política vale na assinatura. O teto é inclusivo e a aprovação exige outra pessoa com alçada suficiente. Distratos posteriores preservam o desvio.",
     "Os dois excedentes são recortes do mesmo desconto. O arredondamento ocorre após somar as frações de centavo.",
@@ -69,6 +85,12 @@ function detalhar(p: Plano, resumo: Linha, linhas: Linha[]): Resultado {
   const grupo = grupos[p.grupo];
   const rotulo = (r: Linha) => p.grupo === "motivo" ? motivo(r.rotulo) : String(r.rotulo);
   if (p.metrica === "compradores") {
+    if (p.cardinalidade) return {
+      texto: `Há ${total} ${total === "1" ? "comprador" : "compradores"} com ${quantidadePorPessoa(p.cardinalidade)} no recorte.`,
+      destaques: [destaque("Compradores", total)],
+      colunas: ["Pessoa", "Unidades distintas"],
+      linhas: linhas.map((r) => [rotulo(r), formatInt(n(r, "unidades"))]),
+    };
     const pessoa = p.grupo === "pessoa";
     const recorrentes = formatInt(n(resumo, "recorrentes"));
     const brutos = formatInt(n(resumo, "brutos"));
@@ -103,7 +125,7 @@ function detalhar(p: Plano, resumo: Linha, linhas: Linha[]): Resultado {
   }
   if (financeiro(p)) {
     const pessoas = formatInt(n(resumo, "pessoas"));
-    const medida = p.metrica === "aberta" ? "em aberto" : p.metrica === "vencida" ? "vencido até a referência" : `com mais de ${p.dias} dias de atraso`;
+    const medida = p.metrica === "aberta" ? "em aberto" : p.metrica === "vencida" ? "vencido até a referência" : p.diasMax ? `com atraso de ${p.dias + 1} a ${p.diasMax} dias` : `com mais de ${p.dias} dias de atraso`;
     const carteira = n(resumo, "aberta");
     const taxa = formatPct(percentual(valor, carteira));
     const parcela = p.grupo === "parcela";
@@ -133,10 +155,19 @@ function detalhar(p: Plano, resumo: Linha, linhas: Linha[]): Resultado {
       }
     }
     return {
-      texto, destaques,
+      texto: p.grupo === "tipo" && !p.tipo ? "O agrupamento inclui todos os tipos de parcela. " + texto : texto, destaques,
       colunas: parcela ? ["Parcela e contrato", "Tipo", "Vencimento", "Saldo"] : [grupo, "Parcelas", "Pessoas", "Saldo", "Em aberto", "% em aberto"],
       linhas: linhas.map((r) => parcela ? [rotulo(r), String(r.especie), formatDateBR(String(r.vencimento)), moeda(r)]
         : [rotulo(r), numero(r), formatInt(n(r, "clientes")), moeda(r), dinheiro(n(r, "denominador")), formatPct(n(r, "taxa"))]),
+    };
+  }
+  if (p.metrica === "descontos") {
+    const escopo = p.acimaAlcada ? " acima da alçada do registrador, incluindo aprovações válidas" : "";
+    return {
+      texto: `Os descontos${escopo} somam ${soma} em ${total} ${total === "1" ? "contrato" : "contratos"}.`,
+      destaques: [destaque("Contratos", total), destaque("Desconto concedido", soma)],
+      colunas: [grupo, p.detalharContratos ? "Contrato" : "Contratos", "Desconto"],
+      linhas: linhas.map((r) => [rotulo(r), p.detalharContratos ? `#${r.contrato}` : numero(r), moeda(r)]),
     };
   }
   if (p.metrica === "desvios") {
@@ -146,12 +177,23 @@ function detalhar(p: Plano, resumo: Linha, linhas: Linha[]): Resultado {
     return {
       texto: `São ${total} contratos irregulares em ${resumo.projetos} projetos, com ${resumo.corretores} corretores distintos. O desconto integral soma ${soma}. O excedente é de ${registrador} sobre o teto do registrador e ${maior} sobre o maior teto dos participantes distintos.`,
       destaques: [destaque("Contratos", total), destaque("Desconto integral", soma), destaque("Excesso do registrador", registrador)],
-      colunas: [grupo, ...(detalhe ? ["Corretor", "Motivo"] : ["Contratos"]), "Desconto", "Excesso do registrador"],
-      linhas: linhas.map((r) => [rotulo(r), ...(detalhe ? [r.corretor ? `#${r.corretor}` : "Sem corretor", motivo(r.motivo)] : [numero(r)]),
+      colunas: [grupo, ...(detalhe ? ["Corretor", "Motivo"] : [p.detalharContratos ? "Contrato" : "Contratos"]), "Desconto", "Excesso do registrador"],
+      linhas: linhas.map((r) => [rotulo(r), ...(detalhe ? [r.corretor ? `#${r.corretor}` : "Sem corretor", motivo(r.motivo)] : [p.detalharContratos ? `#${r.contrato}` : numero(r)]),
         moeda(r), formatBRL(n(r, "excesso"))]),
     };
   }
   const estoque = p.metrica === "estoque";
+  if (estoque && p.grupo === "unidade") {
+    const situacao = total === "1"
+      ? `A situação efetiva da unidade ${rotulo(primeiro)} é ${primeiro.estado}.`
+      : `Há ${total} unidades no recorte. A tabela mostra a situação efetiva de cada unidade exibida.`;
+    return {
+      texto: `${situacao} O preço de tabela ${total === "1" ? "é" : "total é"} ${soma}.`,
+      destaques: [destaque("Unidades", total), destaque("Preço de tabela", soma)],
+      colunas: ["Unidade", "Situação efetiva", "Preço de tabela", ...(p.vendaDupla ? ["Contratos vigentes"] : [])],
+      linhas: linhas.map((r) => [rotulo(r), String(r.estado), moeda(r), ...(p.vendaDupla ? [formatInt(n(r, "vigentes"))] : [])]),
+    };
+  }
   const titulo = (estoque ? ["unidade", "unidades"] : p.metrica === "distratos" ? ["distrato", "distratos"] :
     p.metrica === "pendencias" ? ["contrato aguardando aprovação", "contratos aguardando aprovação"]
       : ["contrato vigente", "contratos vigentes"])[total === "1" ? 0 : 1];
@@ -159,19 +201,25 @@ function detalhar(p: Plano, resumo: Linha, linhas: Linha[]): Resultado {
   const ticket = dinheiro(valor / n(resumo, "total"));
   let texto = `O recorte inclui ${total} ${titulo} e soma ${soma} em ${valorLabel.toLowerCase()}.`;
   if (!estoque && total !== "1") texto += ` São ${formatInt(n(resumo, "unidades"))} unidades distintas, com ticket médio de ${ticket} por contrato.`;
-  if (n(resumo, "tamanho") > 1 || p.grupo === "corretor" || p.grupo === "unidade") {
+  const porImovel = p.criterio === "unidades";
+  const unidades = estoque ? total : formatInt(n(resumo, "unidades"));
+  if (porImovel) texto = `${unidades === "1" ? "Foi vendida 1 unidade distinta" : `Foram vendidas ${unidades} unidades distintas`} em ${total} ${titulo}, somando ${soma}.`;
+  if (n(resumo, "tamanho") > 1 || p.grupo === "corretor") {
     const primeiroValor = p.criterio === "ticket" ? dinheiro(n(primeiro, "media")) : moeda(primeiro);
-    texto += ` O primeiro resultado por ${criterios[p.criterio]} é ${grupo.toLowerCase()} ${rotulo(primeiro)} (${numero(primeiro)} registros, ${primeiroValor}).`;
+    const quantidade = porImovel ? n(primeiro, "imoveis") : p.criterio === "clientes" ? n(primeiro, "clientes") : n(primeiro, "quantidade");
+    const item = porImovel ? "unidade" : p.criterio === "clientes" ? "pessoa" : "registro";
+    texto += ` O primeiro resultado por ${criterios[p.criterio]} é ${grupo.toLowerCase()} ${rotulo(primeiro)} (${formatInt(quantidade)} ${item}${quantidade === 1 ? "" : "s"}, ${primeiroValor}).`;
   }
   return {
     texto,
-    destaques: [destaque(estoque ? "Unidades" : "Contratos", total), destaque(valorLabel, soma), destaque(estoque ? "Preço médio" : "Ticket médio", ticket)],
-    colunas: [grupo, "Quantidade", valorLabel, ...(!estoque ? ["Ticket médio", "Pessoas"] : [])],
-    linhas: linhas.map((r) => [rotulo(r), numero(r), moeda(r), ...(!estoque ? [dinheiro(n(r, "media")), formatInt(n(r, "clientes"))] : [])]),
+    destaques: porImovel ? [destaque("Unidades distintas", unidades), destaque("Contratos", total), destaque(valorLabel, soma)]
+      : [destaque(estoque ? "Unidades" : "Contratos", total), destaque(valorLabel, soma), destaque(estoque ? "Preço médio" : "Ticket médio", ticket)],
+    colunas: [grupo, "Quantidade", valorLabel, ...(!estoque ? ["Ticket médio", "Pessoas", "Unidades distintas"] : [])],
+    linhas: linhas.map((r) => [rotulo(r), numero(r), moeda(r), ...(!estoque ? [dinheiro(n(r, "media")), formatInt(n(r, "clientes")), formatInt(n(r, "imoveis"))] : [])]),
   };
 }
 
-const criterios = { valor: "valor", quantidade: "quantidade", clientes: "pessoas", percentual: "percentual", ticket: "ticket médio", recorrentes: "recorrência" };
+const criterios = { unidades: "unidades distintas", valor: "valor", quantidade: "quantidade", clientes: "pessoas", percentual: "percentual", ticket: "ticket médio", recorrentes: "recorrência" };
 
 export function responder(p: Plano, catalogo: Projeto[], consulta: Pick<Evidencia, "sql" | "parametros">, rows: Linha[]): Resposta {
   const resumo = rows[0];
@@ -185,7 +233,7 @@ export function responder(p: Plano, catalogo: Projeto[], consulta: Pick<Evidenci
   return {
     tipo: vazio ? "vazio" : "resposta", texto: resultado.texto, destaques: resultado.destaques,
     referencia: DATA_REFERENCIA_OFICIAL, contexto: p, filtros: filtros(p, catalogo),
-    premissas: [...premissas(p), `Ordenação por ${criterio} ${p.ordem === "asc" ? "crescente" : "decrescente"}. O limite de exibição não reduz os totais.`],
+    premissas: [...premissas(p), ...(p.detalharContratos ? ["Contratos agrupados por corretor. A ordenação vale dentro de cada grupo."] : []), `Ordenação por ${criterio} ${p.ordem === "asc" ? "crescente" : "decrescente"}. O limite de exibição não reduz os totais.`],
     evidencia: { ...consulta, totalLinhas, truncada: totalLinhas > resultado.linhas.length,
       colunas: resultado.colunas, linhas: resultado.linhas },
   };

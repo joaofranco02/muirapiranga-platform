@@ -11,6 +11,8 @@ export const grupos = {
 };
 
 export const tipologias = ["2Q", "3Q", "3Q suíte", "Casa 2Q", "Casa 3Q", "Cobertura", "Loja", "Sala"] as const;
+export const estados = ["Disponível", "Reservada", "Permuta", "Vendida"] as const;
+export const comparacoes = { igual: "exatamente", minimo: "pelo menos", maximo: "no máximo" };
 export const MAX_LINHAS = 50;
 export const MAX_PERGUNTA = 500;
 
@@ -18,19 +20,31 @@ export const MAX_PERGUNTA = 500;
 // Não recebemos expressões, campos SQL, instruções de sistema ou históricos de chat.
 export const planoSchema = z.object({
   metrica: z.enum(["atraso", "aberta", "vencida", "sobreposicao", "vendas", "compradores",
-    "desvios", "estoque", "distratos", "pendencias"]),
+    "desvios", "descontos", "estoque", "distratos", "pendencias"]),
   grupo: z.enum(["projeto", "tipo", "mes", "parcela", "contrato", "pessoa", "corretor",
     "situacao", "tipologia", "motivo", "unidade", "cidade"]),
   cenario: z.enum(["padrao", "conservador", "comparar"]),
-  criterio: z.enum(["valor", "quantidade", "clientes", "percentual", "ticket", "recorrentes"]),
+  criterio: z.enum(["valor", "quantidade", "clientes", "percentual", "ticket", "recorrentes", "unidades"]),
   ordem: z.enum(["asc", "desc"]),
   limite: z.number().int().min(1).max(MAX_LINHAS),
   projetos: z.array(id).max(100),
   periodo: periodo.optional(),
+  inicioPendente: z.literal(true).optional(),
+  acimaAlcada: z.literal(true).optional(),
+  detalharContratos: z.literal(true).optional(),
+  vendaDupla: z.literal(true).optional(),
+  parciais: z.literal(true).optional(),
+  diasMax: z.number().int().min(1).max(3650).optional(),
   dias: z.number().int().min(0).max(3650),
   tipo: z.enum(["Mensal", "Entrada", "Chaves"]).optional(),
   tipologias: z.array(z.enum(tipologias)).min(1).max(tipologias.length).optional(),
-  situacao: z.enum(["Disponível", "Reservada", "Permuta", "Vendida", "Ativo", "Quitado"]).optional(),
+  situacao: z.enum(["Ativo", "Quitado"]).optional(),
+  estados: z.array(z.enum(estados)).min(1).max(estados.length).optional(),
+  vinculo: z.enum(["com", "sem"]).optional(),
+  cardinalidade: z.object({
+    comparacao: z.enum(["igual", "minimo", "maximo"]),
+    unidades: z.number().int().positive().safe(),
+  }).strict().optional(),
   motivo: z.enum(["IRREGULAR_SEM_APROVADOR", "IRREGULAR_AUTOAPROVACAO", "IRREGULAR_APROVADOR_SEM_ALCADA"]).optional(),
   unidade: id.optional(),
   contrato: id.optional(),

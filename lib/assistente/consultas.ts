@@ -48,6 +48,13 @@ function condicoes(p: Plano, data: string, parametros: Parametro[]) {
     partes.push(`${data} BETWEEN ? AND ?`);
     parametros.push(p.periodo.inicio, p.periodo.fim);
   }
+  if (p.estados) {
+    partes.push(`situacao_efetiva IN (${p.estados.map(() => "?").join(", ")})`);
+    parametros.push(...p.estados);
+  }
+  if (p.vinculo) partes.push(p.vinculo === "sem" ? "id_corretor IS NULL" : "id_corretor IS NOT NULL");
+  if (p.vendaDupla) partes.push("flag_venda_dupla = 1");
+  if (p.parciais) partes.push("flag_pagamento_parcial = 1");
   igual("tipo", p.tipo);
   igual("id_pessoa_canonico", p.pessoa);
   igual("id_corretor", p.corretor);
@@ -68,6 +75,10 @@ function carteira(p: Plano, parametros: Parametro[]): Consulta {
   } else if (p.metrica !== "aberta") {
     condicao = "dias_atraso_ref > ?";
     parametros.push(p.dias);
+    if (p.diasMax) {
+      condicao += " AND dias_atraso_ref <= ?";
+      parametros.push(p.diasMax);
+    }
   }
   // Uma única fotografia, inclusive para os dois cenários de baixa.
   const base = `saldos AS MATERIALIZED (
@@ -120,7 +131,21 @@ function carteira(p: Plano, parametros: Parametro[]): Consulta {
   };
 }
 
-function compradores(base: string, p: Plano): Consulta {
+function compradores(base: string, p: Plano, parametros: Parametro[]): Consulta {
+  if (p.cardinalidade) {
+    const { comparacao, unidades } = p.cardinalidade;
+    const operador = { igual: "=", minimo: ">=", maximo: "<=" }[comparacao];
+    parametros.push(unidades);
+    return {
+      base: base + `, pessoas AS (
+        SELECT id_pessoa_canonico, COUNT(DISTINCT id_unidade) AS unidades
+        FROM base GROUP BY id_pessoa_canonico HAVING COUNT(DISTINCT id_unidade) ${operador} ?
+      )`,
+      resumo: "SELECT COUNT(*) AS total FROM pessoas",
+      grupos: "SELECT '#' || id_pessoa_canonico AS rotulo, unidades FROM pessoas",
+      ordem: "unidades",
+    };
+  }
   // Contagem por cadastro e por pessoa. Reagregar o consolidado evita somar clientes de projetos diferentes.
   return {
     base: base + `, pessoas AS (
@@ -146,9 +171,13 @@ function contratos(p: Plano, parametros: Parametro[]): Consulta {
   const data = p.metrica === "distratos" ? "dt_distrato" : "dt_assinatura";
   let condicao = "venda_vigente = 1";
   if (p.metrica === "desvios") condicao = "eh_irregular_alcada = 1";
+  if (p.metrica === "descontos") {
+    condicao = "situacao_efetiva IN ('Ativo', 'Quitado', 'Distratado') AND desconto_rs > 0";
+    if (p.acimaAlcada) condicao += " AND (eh_irregular_alcada = 1 OR conformidade_alcada = 'APROVACAO_VALIDA')";
+  }
   if (p.metrica === "distratos") condicao = "situacao_efetiva = 'Distratado'";
   if (p.metrica === "pendencias") condicao = "situacao_efetiva = 'Aguardando Aprovação'";
-  if (p.grupo === "corretor" && p.metrica === "vendas") condicao += " AND id_corretor IS NOT NULL";
+  if (p.grupo === "corretor" && p.metrica === "vendas" && !p.vinculo) condicao += " AND id_corretor IS NOT NULL";
 
   const base = `base AS MATERIALIZED (
     SELECT id_contrato, id_projeto, nome_projeto, id_unidade, id_pessoa_canonico,
@@ -157,10 +186,10 @@ function contratos(p: Plano, parametros: Parametro[]): Consulta {
            ${p.metrica === "desvios" ? `conformidade_alcada,
            desconto_excedente_registrador_rs AS excedente_reg,
            desconto_excedente_maior_alcada_valida_rs AS excedente_maior,` : ""}
-           CAST(ROUND(${p.metrica === "desvios" ? "desconto_rs" : "valor_contrato"} * 100) AS INTEGER) AS centavos
+           CAST(ROUND(${p.metrica === "desvios" || p.metrica === "descontos" ? "desconto_rs" : "valor_contrato"} * 100) AS INTEGER) AS centavos
     FROM vw_contrato_canonico WHERE ${condicao}${condicoes(p, data, parametros)}
   )`;
-  if (p.metrica === "compradores") return compradores(base, p);
+  if (p.metrica === "compradores") return compradores(base, p, parametros);
   return {
     base,
     resumo: `SELECT COUNT(*) AS total, COALESCE(SUM(centavos), 0) AS valor_total,
@@ -169,25 +198,29 @@ function contratos(p: Plano, parametros: Parametro[]): Consulta {
         ROUND(TOTAL(excedente_maior), 2) AS maior, COUNT(DISTINCT id_projeto) AS projetos,
         COUNT(DISTINCT id_corretor) AS corretores` : ""} FROM base`,
     grupos: `SELECT ${rotulo(p)} AS rotulo, COUNT(*) AS quantidade, SUM(centavos) AS valor,
-      AVG(centavos) AS media, COUNT(DISTINCT id_pessoa_canonico) AS clientes
+      AVG(centavos) AS media, COUNT(DISTINCT id_pessoa_canonico) AS clientes,
+      COUNT(DISTINCT id_unidade) AS imoveis
       ${p.metrica === "desvios" ? ", ROUND(SUM(excedente_reg), 2) AS excesso" : ""}
       ${p.metrica === "desvios" && p.grupo === "contrato"
         ? ", MIN(conformidade_alcada) AS motivo, MIN(id_corretor) AS corretor" : ""}
-      FROM base b GROUP BY rotulo`,
+      ${p.detalharContratos ? ", id_contrato AS contrato" : ""}
+      FROM base b GROUP BY rotulo${p.detalharContratos ? ", id_contrato" : ""}`,
     ordem: p.criterio === "quantidade" ? "quantidade" : p.criterio === "clientes" ? "clientes"
-      : p.criterio === "ticket" ? "media" : "valor",
+      : p.criterio === "ticket" ? "media" : p.criterio === "unidades" ? "imoveis" : "valor",
   };
 }
 
 function estoque(p: Plano, parametros: Parametro[]): Consulta {
   return {
     base: `base AS MATERIALIZED (
-      SELECT id_projeto, nome_projeto, identificador_completo, situacao_efetiva, tipologia,
+      SELECT id_projeto, nome_projeto, identificador_completo, situacao_efetiva, tipologia, qtd_contratos_vigentes,
              CAST(ROUND(preco_tabela * 100) AS INTEGER) AS centavos
       FROM vw_unidade_canonica WHERE 1${condicoes(p, "", parametros)}
     )`,
     resumo: "SELECT COUNT(*) AS total, COALESCE(SUM(centavos), 0) AS valor_total FROM base",
     grupos: `SELECT ${rotulo(p)} AS rotulo, COUNT(*) AS quantidade, SUM(centavos) AS valor
+             ${p.grupo === "unidade" ? ", MIN(situacao_efetiva) AS estado" : ""}
+             ${p.vendaDupla && p.grupo === "unidade" ? ", MIN(qtd_contratos_vigentes) AS vigentes" : ""}
              FROM base b GROUP BY rotulo`,
     ordem: p.criterio === "valor" ? "valor" : "quantidade",
   };
@@ -203,7 +236,7 @@ export function montarConsulta(plano: Plano) {
   grupos AS MATERIALIZED (${grupos})
 SELECT resumo.*, (SELECT COUNT(*) FROM grupos) AS tamanho, grupos.*
 FROM resumo LEFT JOIN grupos ON 1
-ORDER BY ${ordem} ${plano.ordem === "asc" ? "ASC" : "DESC"}, ${plano.grupo === "parcela" ? "id_desempate" : "rotulo"} ASC
+ORDER BY ${plano.detalharContratos ? "rotulo ASC, " : ""}${ordem} ${plano.ordem === "asc" ? "ASC" : "DESC"}, ${plano.grupo === "parcela" ? "id_desempate" : plano.detalharContratos ? "contrato" : "rotulo"} ASC
 LIMIT ?`;
   parametros.push(plano.limite);
   return { sql, parametros };
