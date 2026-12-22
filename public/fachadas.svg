@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 900" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="sky" x2="1" y2="1">
+      <stop stop-color="#0e413e"/>
+      <stop offset=".54" stop-color="#082f32"/>
+      <stop offset="1" stop-color="#071d27"/>
+    </linearGradient>
+    <radialGradient id="light" cx=".52" cy=".29" r=".65">
+      <stop stop-color="#218269" stop-opacity=".58"/>
+      <stop offset="1" stop-color="#218269" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="glass">
+      <stop stop-color="#b3ffe0" stop-opacity=".08"/>
+      <stop offset="1" stop-color="#b3ffe0" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="lines" x2="0" y2="1">
+      <stop stop-color="#afe5cf" stop-opacity=".32"/>
+      <stop offset="1" stop-color="#afe5cf" stop-opacity=".035"/>
+    </linearGradient>
+    <g id="tower" stroke="url(#lines)" stroke-width="1.2">
+      <path fill="url(#glass)" d="M0 0 245 134 310 880H0Z"/>
+      <path fill="#001d21" fill-opacity=".23" d="M0 0-180 95-233 880H0Z"/>
+      <path fill="none" d="M-156 83-201 880M-124 66-158 880M-90 48-114 880M-52 28-66 880M-10 6-13 880
+        M13 7 16 880M54 30 68 880M92 50 115 880M127 70 159 880M160 88 201 880M190 104 239 880M218 119 275 880
+        M-183 126 0 38 248 165M-185 138 0 52 249 177M-188 169 0 92 251 209M-189 182 0 108 252 222
+        M-192 216 0 151 256 257M-193 230 0 168 257 271M-196 268 0 216 260 310M-197 284 0 235 262 325
+        M-200 326 0 287 265 368M-201 344 0 308 267 385M-204 391 0 366 271 432M-205 410 0 390 272 451
+        M-209 463 0 454 276 503M-211 485 0 481 278 525M-215 544 0 553 283 584M-217 570 0 583 286 608
+        M-221 637 0 664 291 674M-223 666 0 698 294 702M-228 743 0 791 301 777M-230 776 0 830 303 809"/>
+    </g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0H1440V900H0z"/>
+  <path fill="url(#light)" d="M0 0H1440V900H0z"/>
+  <use href="#tower" transform="translate(322 589) scale(.73)" opacity=".45"/>
+  <use href="#tower" transform="translate(98 245) scale(1.18)"/>
+  <use href="#tower" transform="translate(1116 676) scale(-.86 .86)" opacity=".6"/>
+  <use href="#tower" transform="translate(1330 114) scale(-1.1 1.1)"/>
+</svg>

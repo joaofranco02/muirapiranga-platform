@@ -1,16 +1,24 @@
 # Muirapiranga — Gestão comercial e análise de carteira
 
-Após a migração dos dados da Muirapiranga Incorporações S.A., oito imóveis apareciam como disponíveis apesar de já terem comprador. Havia também clientes com mais de um cadastro e parcelas lançadas em duplicidade. Para a equipe comercial, isso trazia o risco de vender a mesma unidade duas vezes. Para a gestão, mudava a leitura de quem voltava a comprar e de quanto ainda havia a receber.
+Após a migração da base da Muirapiranga, oito imóveis com comprador apareciam como disponíveis. Um deles é a unidade **#202**, vinculada ao contrato **#1444**. Para evitar uma segunda venda, a aplicação cruza o cadastro de cada imóvel com os contratos vigentes e as propostas em aprovação. Assim, a equipe comercial vê o que pode vender e a diretoria consegue conferir os números a partir dos mesmos registros.
 
-A aplicação reúne o registro de vendas, a decisão sobre descontos e o distrato. Cada operação atualiza o estoque e, quando afeta a carteira, o painel financeiro. O assistente permite investigar um número em português e conferir os registros usados no cálculo.
+A base fictícia da Muirapiranga Incorporações S.A. reúne **34.075 registros em oito tabelas**. Em **30/11/2026**, as parcelas com mais de 30 dias de atraso representam **3,09%** da carteira em aberto. A conciliação identificou **79 compradores** com mais de uma unidade e **31 contratos** acima da alçada sem aprovação válida.
 
-Na base fictícia de **30/11/2026**, **3,09%** da carteira em aberto tinha mais de 30 dias de atraso. A conciliação revelou **79 compradores recorrentes** e a revisão das alçadas identificou **31 contratos sem aprovação válida**.
+[Executar localmente](#como-executar) · [Seguir uma venda até o distrato](#roteiro-de-avaliação) · [Operação e recuperação](#operação-local-runbook)
 
-[Executar](#como-executar) · [Contas](#contas-de-demonstração) · [Roteiro](#roteiro-de-avaliação) · [Resultados](#três-perguntas-de-negócio) · [Critérios](#tratamento-dos-dados) · [Assistente](#assistente-de-consultas) · [Testes](#testes) · [Uso de IA](#como-usei-inteligência-artificial)
+| Área | Onde acessar | O que conferir |
+| --- | --- | --- |
+| [Autenticação e perfis](#autenticação-e-perfis) | `/login` | Quem pode entrar, vender, decidir e distratar |
+| [Camada de escrita](#camada-de-escrita) | `/operacoes` | Disponibilidade, comprador, desconto, aprovação e parcelas |
+| [Histórico de auditoria](#histórico-de-auditoria) | `/historico` | Quem fez cada alteração e o que mudou no contrato |
+| [Camada analítica](#camada-analítica) | `/analitico` | Inadimplência, recorrência de compra e descontos irregulares |
+| [Assistente em linguagem natural](#assistente-em-linguagem-natural) | `/assistente` | Perguntas em português, premissas, registros e SQL |
+
+[Modelagem e dados](#decisões-de-modelagem-e-tratamento-dos-dados) · [Arquitetura e API](#arquitetura-e-api) · [Testes](#testes) · [Limitações](#limitações-conhecidas) · [Uso de IA](#como-usei-inteligência-artificial)
 
 ## Como executar
 
-Use Git, **Node.js 22.13.0 ou superior** e npm. Com acesso ao repositório, execute em um terminal com suporte a `&&`.
+Instale Git, **Node.js 22.13.0 ou superior** e npm. O projeto usa o módulo nativo `node:sqlite`. O banco inicial acompanha o repositório.
 
 ```sh
 git clone https://github.com/joaofranco02/muirapiranga-platform.git
@@ -18,45 +26,102 @@ cd muirapiranga-platform
 npm install && npm start
 ```
 
-No Windows PowerShell sem suporte a `&&`, após entrar na pasta do projeto, execute as duas etapas separadamente. Aguarde a instalação terminar com sucesso.
+Se o PowerShell não reconhecer `&&`, execute `npm install` e, quando a instalação terminar com sucesso, `npm start` em outra linha.
 
-```powershell
-npm install
-npm start
+Abra [http://localhost:3000/login](http://localhost:3000/login). Na primeira execução, o [script de início](scripts/start.mjs) prepara uma cópia do SQLite, cria as estruturas adicionais e compila a aplicação. Aguarde o servidor ficar pronto. A instalação requer internet. A demonstração e o assistente funcionam localmente, sem arquivo `.env`, chave de API ou serviço de banco separado.
+
+No primeiro acesso, selecione **Carla Menezes** e clique em **Entrar na Plataforma**. Para conferir os indicadores originais, abra **Painel Analítico** antes de gravar a primeira venda.
+
+## Autenticação e perfis
+
+Na tela de login, selecione um cartão para preencher os campos ou informe o e-mail e a senha de demonstração `muirapiranga2026`. Todos os usuários ativos podem consultar as quatro áreas internas. Para trocar de perfil, use **Sair**.
+
+| Conta de demonstração | Perfil | Registrar venda | Aprovar ou reprovar | Distratar |
+| --- | --- | :---: | :---: | :---: |
+| **Carla Menezes**<br>`carla.menezes@muirapiranga-case.com.br` | Comercial | Sim | Não | Não |
+| **Rui Batista**<br>`rui.batista@muirapiranga-case.com.br` | Comercial | Sim | Não | Não |
+| **Lia Nogueira**<br>`lia.nogueira@muirapiranga-case.com.br` | Gerência Comercial | Sim | Sim | Sim |
+| **Otávio Prado**<br>`otavio.prado@muirapiranga-case.com.br` | Diretoria | Sim | Sim | Sim |
+| **Bia Fontes**<br>`bia.fontes@muirapiranga-case.com.br` | Financeiro | Não | Não | Sim |
+| **Davi Lessa**<br>`davi.lessa@muirapiranga-case.com.br` | Comercial inativo | Acesso bloqueado | — | — |
+
+As permissões são verificadas no servidor. Para decidir uma proposta, a pessoa também precisa ter alçada suficiente na data da assinatura e ser diferente de quem registrou a venda. Em 30/11/2026, os limites são **3%** para Comercial, **8%** para Gerência e **100%** para Diretoria. O Financeiro não tem alçada comercial.
+
+<details>
+<summary>Como o servidor valida o login e a sessão</summary>
+
+1. O [login](app/api/auth/login/route.ts) procura o e-mail normalizado na tabela `usuario`, compara a senha em SHA-256 com `senha_hash` e exige `ativo = 1`. Com a senha correta, Davi recebe `403` por estar inativo.
+2. A [sessão](lib/domain/auth.ts) usa o cookie `muirapiranga_session`, assinado com HMAC-SHA256, com `HttpOnly`, `SameSite=Lax` e validade de sete dias. O conteúdo inclui o ID do usuário, a emissão e a expiração.
+3. As páginas internas redirecionam para `/login` quando não há sessão válida. Nas APIs protegidas, `requireAuth` verifica a assinatura e a validade e relê o perfil e o campo `ativo` no SQLite. Uma sessão inválida recebe `401`. Uma conta inativa ou sem permissão recebe `403`.
+4. **Sair** chama [o encerramento de sessão](app/api/auth/logout/route.ts) e expira o cookie no navegador. As [limitações de segurança](#limitações-conhecidas) restringem essa configuração à demonstração local.
+
+</details>
+
+## Camada de escrita
+
+### `/operacoes` — venda, aprovação e distrato
+
+A tela **Operações & Escrita** tem três abas. O Financeiro entra diretamente na de distratos. Os demais perfis começam no registro de venda.
+
+| Aba | Como usar | O que conferir |
+| --- | --- | --- |
+| **Registrar Venda** | Busque o empreendimento por nome, código ou cidade. Escolha a unidade pelo ID e informe data, valor, forma de pagamento e comprador. O corretor é opcional. | O simulador compara o desconto com a política da data e mostra se a venda é direta ou depende de aprovação. |
+| **Fila de Aprovações** | Confira quem enviou a proposta, o preço de tabela, o valor negociado e a alçada exigida. Registre uma observação se necessário. | Quem tem permissão pode aprovar ou reprovar. A fila informa o motivo quando a decisão está bloqueada. |
+| **Contratos Ativos & Distrato** | Filtre por projeto ou pesquise por contrato, unidade, cliente, CPF ou bloco. Selecione **Distratar** e informe a data. | Antes de confirmar, confira o saldo que deixará de ser cobrado e se o imóvel poderá voltar ao estoque. |
+
+Como o bloco e o número podem se repetir no mesmo projeto, confira o **ID da unidade** antes de prosseguir.
+
+**Na escolha do comprador**, busque por nome, CPF, telefone ou `#ID` e selecione o resultado. Alterar a busca desfaz a seleção anterior. Para um novo cadastro, informe nome, telefone com DDD, cidade, UF e origem. Se houver coincidência de CPF ou de nome e telefone, escolha o cadastro existente ou confirme que deseja criar outro. O CPF opcional exige 11 dígitos. Os documentos fictícios da base têm dígitos verificadores inválidos de propósito.
+
+**Na simulação de preço**, o [simulador](lib/domain/desconto.ts) calcula o percentual de desconto por `(preço de tabela − valor contratado) ÷ preço de tabela × 100`. A decisão usa centavos e pontos-base para evitar que o arredondamento do percentual aprove um desconto um centavo acima do limite. Um preço acima da tabela exige confirmação. Acima do dobro da tabela, a gravação é bloqueada. Assinatura, decisão e distrato têm como limite 30/11/2026.
+
+### Quando uma proposta vira cobrança
+
+Uma reserva já impede outra venda. Só a ativação do contrato gera parcelas e aumenta a carteira em aberto.
+
+```mermaid
+flowchart TD
+    D["Unidade disponível"] -->|Dentro da alçada| V["Contrato ativo · unidade vendida"]
+    D -->|Acima da alçada| P["Aguardando aprovação · unidade reservada"]
+    P -->|Aprovação| V
+    P -->|Reprovação| R["Contrato reprovado · sem parcelas"]
+    R -->|Sem outro vínculo ativo ou pendente| D
+    V -->|Distrato| T["Contrato distratado · cobrança suspensa"]
+    T -->|Sem outra venda vigente| D
+    T -->|Outra venda vigente| B["Unidade permanece vendida"]
 ```
 
-Abra [http://localhost:3000/login](http://localhost:3000/login). A instalação requer acesso à internet. A demonstração, inclusive o assistente, funciona localmente sem arquivo `.env`, chave de API ou servidor de banco de dados.
+A [decisão](lib/domain/aprovacoes.ts) não pode anteceder a assinatura. A fila usa 30/11/2026 como data da decisão. A alçada aplicável é a vigente **na assinatura**. O [distrato](lib/domain/distratos.ts) exige contrato ativo e data igual ou posterior à assinatura e à aprovação, se houver. As parcelas em aberto ficam marcadas como suspensas, com a data do cancelamento. Os registros permanecem disponíveis para auditoria.
 
-Na primeira execução, o [script de início](scripts/start.mjs) copia `data/seed/muirapiranga_case.db` para `data/muirapiranga_case.db`, prepara as tabelas e visões SQL e compila a aplicação. Os próximos inícios preservam as operações e reutilizam a compilação. Ao trocar de versão, execute `npm run build` antes de `npm start`.
+<details>
+<summary>Como o plano de pagamento fecha no valor do contrato</summary>
 
-**Para recomeçar**, pare o servidor e execute `npm run reset-db` e depois `npm start`. A restauração substitui a cópia operacional e descarta as alterações locais da demonstração. O banco original permanece intacto.
+O sistema [valida o plano](lib/domain/parcelas.ts) antes de reservar ou ativar a venda. Todas as parcelas devem ser positivas e a soma deve fechar em centavos.
 
-O fluxo com npm foi verificado no Windows e no Ubuntu via WSL 2 com Node.js 22.23.3 e npm 10.9.9. O gerenciador indicado no [package.json](package.json) é o pnpm 12.14.0. O [arquivo de versões](pnpm-lock.yaml) fixa as dependências para esse gerenciador.
+| Forma de pagamento | Na assinatura | Mensalidades | Nas chaves |
+| --- | --- | --- | --- |
+| À vista | 100% | Nenhuma | Sem parcela adicional |
+| Financiamento bancário | 10% | Cerca de 25% em 6 a 36 meses, conforme a entrega prevista | Saldo restante |
+| Direto com a incorporadora | 15% | Cerca de 60% em 24 meses | Saldo restante |
 
-## Contas de demonstração
+Nos planos parcelados, as chaves vencem um mês após a última mensalidade e absorvem a diferença de arredondamento. Mesmo à vista, a parcela nasce em aberto. O registro da venda não comprova o recebimento.
 
-A senha inicial das contas fictícias é `muirapiranga2026`. Selecione uma conta no login ou preencha os campos. Todos os usuários ativos podem consultar operações, histórico, painel e assistente.
+</details>
 
-| Nome | E-mail | Perfil | Responsabilidade | Principais permissões |
-| --- | --- | --- | --- | --- |
-| Carla Menezes | carla.menezes@muirapiranga-case.com.br | Comercial | Atendimento | Cadastrar comprador e registrar venda |
-| Rui Batista | rui.batista@muirapiranga-case.com.br | Comercial | Atendimento | Cadastrar comprador e registrar venda |
-| Lia Nogueira | lia.nogueira@muirapiranga-case.com.br | Gerência Comercial | Revisão de propostas | Vender, aprovar, reprovar e distratar |
-| Otávio Prado | otavio.prado@muirapiranga-case.com.br | Diretoria | Decisões de maior alçada | Vender, aprovar, reprovar e distratar |
-| Bia Fontes | bia.fontes@muirapiranga-case.com.br | Financeiro | Encerramento de contratos | Consultar e distratar |
-| Davi Lessa | davi.lessa@muirapiranga-case.com.br | Comercial inativo | Conta desativada | Acesso bloqueado mesmo com a senha correta |
+### Histórico de auditoria
 
-## Roteiro de avaliação
+Em **Histórico de Auditoria** (`/historico`), filtre por ação e usuário ou pesquise pelo número do contrato ou da unidade. Use **Inspecionar estado anterior e estado novo** para comparar os valores. A [trilha](lib/domain/auditoria.ts) registra autor, perfil, instante real do evento, contrato, unidade, resumo e estados da operação. A data de efeito da venda pode ser diferente do instante em que alguém operou o sistema.
 
-Comece com a base recém-inicializada. Se quiser conferir os indicadores originais, consulte o painel antes da primeira venda. Para reproduzir os saldos, use **30/11/2026**, pagamento **À vista** e deixe o corretor em branco nas duas vendas. Em cada uma, pesquise `#187` e selecione a pessoa na lista. Digite os valores sem separador de milhar.
+### Roteiro de avaliação
 
-1. Entre como **Carla** e abra **Operações & Escrita → Registrar Venda**. Busque **Residencial Mirabel** e a unidade **#22**. Mantenha o preço de tabela de **R$ 686.217,03** e confirme a venda direta. O contrato fica ativo e a unidade, vendida.
-2. Ainda como Carla, selecione **Edifício Alameda Norte**, unidade **#365**. Troque o preço de tabela de R$ 703.900,46 por **R$ 661.666,43**. Envie a proposta. O desconto de aproximadamente 6% supera a alçada comercial de 3%.
-3. Abra o **Assistente** e pergunte “Qual a situação da unidade #365?”. A resposta deve indicar **Reservada**. A proposta aguarda aprovação e ainda não gerou parcelas.
-4. Saia e entre como **Lia**. Em **Operações & Escrita → Fila de Aprovações**, escolha **Aprovar Venda**. Confira a situação **Vendida** no assistente e o novo saldo em **Painel Analítico → Inadimplência**.
-5. Em **Histórico de Auditoria**, localize o segundo contrato e clique em **Inspecionar estado anterior e estado novo**. Anote o número do contrato, que será `#1530` se a sequência começar na base original.
-6. Entre como **Bia**. Em **Operações & Escrita → Contratos Ativos & Distrato**, pesquise o contrato anotado. Selecione **Distratar**, informe 30/11/2026 e confirme. A unidade #365 volta a ficar **Disponível**.
-7. Confira o painel e pergunte “Quanto temos em aberto?” no assistente. Abra **Ver evidências** e depois **SQL e parâmetros** para conferir o cálculo.
+Comece com a base inicial. Se já registrou operações, confira [como restaurar a demonstração](#restaurar-a-base-de-demonstração). Nas duas vendas, escolha **30/11/2026**, **À vista**, comprador **#187** e nenhum corretor. Digite os valores sem separador de milhar.
+
+1. **Carla · venda direta.** Em **Registrar Venda**, selecione Residencial Mirabel, unidade **#22**, e mantenha **R$ 686.217,03**. Confira o resumo e confirme a venda. Na sequência original, o contrato é **#1529**.
+2. **Carla · reserva.** Escolha Edifício Alameda Norte, unidade **#365**, e altere o preço de R$ 703.900,46 para **R$ 661.666,43**. Envie a proposta. O desconto de aproximadamente 6% supera os 3% de Carla. Anote o contrato gerado, **#1530** nesta sequência.
+3. **Carla · conferência.** Pergunte ao assistente “Qual a situação da unidade #365?”. A resposta deve ser **Reservada**. A unidade sai da lista de disponíveis e a carteira permanece igual.
+4. **Lia · aprovação.** Troque de conta, abra **Fila de Aprovações** e escolha **Aprovar Venda** no contrato anotado. Os 8% de Lia cobrem a proposta. A unidade passa a **Vendida** e a nova parcela entra na carteira.
+5. **Bia · distrato.** Em **Contratos Ativos & Distrato**, pesquise o número anotado. Selecione **Distratar**, informe 30/11/2026 e confirme. A unidade **#365** volta a ficar **Disponível**.
+6. **Otávio · conferência final.** Procure `1530` no histórico para comparar a proposta de Carla, a aprovação de Lia e o distrato de Bia. Em **Painel Analítico → Inadimplência**, confira a carteira. No assistente, pergunte “Quanto temos em aberto?” e abra **Ver evidências → SQL e parâmetros**.
 
 | Momento | Situação da #365 | Vendas vigentes assinadas em 2026 | Carteira em aberto |
 | --- | --- | ---: | ---: |
@@ -66,19 +131,15 @@ Comece com a base recém-inicializada. Se quiser conferir os indicadores origina
 | Aprovação da #365 | Vendida | 601 | R$ 401.283.527,66 |
 | Distrato da #365 | Disponível | 600 | R$ 400.621.861,23 |
 
-A venda da #22 continua ativa. A modalidade à vista gera uma parcela em aberto na assinatura. Registrar a venda não confirma o recebimento do dinheiro.
+A diferença final de **R$ 686.217,03** corresponde à venda da #22, que continua ativa. Para conferir a coluna de vendas, pergunte “Quantas vendas em 2026?”.
 
-## Como interpretei o problema
+**Para testar a reprovação**, repita a proposta da #365 após o distrato e, como Lia, escolha **Reprovar & Liberar Unidade** no novo contrato. A unidade volta ao estoque sem gerar parcelas e o saldo permanece em R$ 400.621.861,23.
 
-Ao revisar o fluxo, pedi que o efeito de cada operação fosse conferido no estoque, no painel e no assistente. A reserva já impede uma segunda venda, mas seria prematuro incluir a proposta na carteira. O distrato retira o saldo da cobrança e preserva a decisão de desconto para auditoria.
+## Camada analítica
 
-O banco original preserva os 34.075 registros recebidos nas oito tabelas. A aplicação interpreta as inconsistências em [cinco visões SQL](sql/schema_aditivo_e_views.sql). Operações, painel e assistente consultam essas definições comuns. Quando há mais de uma interpretação plausível, como numa baixa sem valor, o painel mostra o efeito de mudar a premissa.
+Cada aba do **Painel Analítico** (`/analitico`) reúne indicadores, gráficos, a seção **Regras de cálculo** e uma tabela com busca e paginação de dez registros por página. Use **Atualizar** para reler o banco após uma operação. Os números abaixo correspondem à **base original de 30/11/2026**, antes do roteiro.
 
-## Três perguntas de negócio
-
-Os valores a seguir correspondem à base original, antes do roteiro. Para conferi-los, abra as três abas do **Painel Analítico**.
-
-### Quanto da carteira está em atraso há mais de 30 dias?
+### Inadimplência · quanto da carteira está em atraso há mais de 30 dias?
 
 **R$ 12.373.031,36**, distribuídos entre **139 clientes**. Esse saldo representa **3,09%** de tudo o que está em aberto e **92,01%** do saldo vencido. A escolha do denominador muda a leitura do risco.
 
@@ -89,9 +150,11 @@ Os valores a seguir correspondem à base original, antes do roteiro. Para confer
 | Com mais de 30 dias de atraso | 431 | 139 | R$ 12.373.031,36 |
 | Mais de 30 dias, cenário conservador | 450 | 153 | R$ 12.474.809,84 |
 
-O saldo com mais de 30 dias faz parte do vencido, que já integra a carteira em aberto. O último simula a manutenção das baixas sem valor como pendentes. Nesse cenário, 19 parcelas voltam ao recorte de mais de 30 dias, um acréscimo de **R$ 101.778,48**. Vale conciliá-las antes de cobrar os clientes.
+As três primeiras linhas são recortes da mesma carteira e não devem ser somadas. O cenário conservador mantém como pendentes as baixas com data e sem valor pago. Nesse cenário, 19 parcelas voltam ao recorte de mais de 30 dias, um acréscimo de **R$ 101.778,48**. Vale conciliá-las antes de cobrar os clientes.
 
 A primeira revisão de cobrança pode começar por **Residencial Mirabel, Torre Jatobá e Pátio Ingá Offices**. Juntos, concentram R$ 5.815.505,08, ou 47,00% do atraso superior a 30 dias. No Mirabel, seis clientes respondem por R$ 2.597.716,87, equivalentes a 40,54% da carteira do próprio empreendimento.
+
+Para conferir os dados, alterne entre **Padrão** e **Conservador**. Selecione **Residencial Mirabel** na classificação por empreendimento para filtrar a tabela de parcelas. Confira o tipo de parcela no gráfico e pesquise por cliente, contrato ou parcela. Os cartões do topo continuam mostrando a carteira consolidada do cenário.
 
 <details>
 <summary>Ver os 14 empreendimentos por valor em atraso</summary>
@@ -119,7 +182,7 @@ As linhas somam 140 clientes. A pessoa `#187` tem saldo em atraso no Pátio Ing�
 
 </details>
 
-### Quantos compradores distintos adquiriram mais de uma unidade?
+### Clientes · quantos compraram mais de uma unidade?
 
 Há **1.314 compradores distintos** em vendas vigentes. Desses, **79 adquiriram mais de uma unidade**. A contagem considera imóveis distintos por pessoa.
 
@@ -130,7 +193,9 @@ Há **1.314 compradores distintos** em vendas vigentes. Desses, **79 adquiriram 
 
 Na base inteira, 1.587 cadastros representam 1.522 pessoas pelo critério adotado. O agrupamento por CPF normalizado identificou 40 registros excedentes. Outros 25 sem CPF puderam ser associados por nome e telefone. Entre os compradores, a contagem bruta superestimava o alcance comercial em 48 pessoas e ocultava 38 casos de recorrência.
 
-### Quantos contratos ultrapassaram a alçada sem aprovação válida?
+Compare as barras de **Efeito da deduplicação** e o gráfico de unidades por comprador. Em **Conferência de clientes**, escolha **Cadastros agrupados** e procure `#106`. O sistema reúne os registros **#106 e #404** por coincidência de nome e telefone. São duas unidades compradas pela mesma pessoa segundo essa regra.
+
+### Alçadas · quantos contratos foram fechados sem aprovação válida?
 
 Dos **438 contratos** fechados acima do limite de quem registrou a venda, **407** tiveram aprovação válida. Nos **31 restantes**, faltou aprovador em 18, o aprovador tinha alçada insuficiente em 9 e houve autoaprovação em 4.
 
@@ -142,7 +207,9 @@ A aprovação precisa vir de outra pessoa com alçada suficiente. A análise con
 | Excedente sobre a alçada do registrador | R$ 533.626,58 | Parte do desconto que exigia autorização de outra pessoa |
 | Excedente sobre o maior teto dos participantes distintos | R$ 306.718,48 | Considera também o teto do aprovador, mesmo se insuficiente para autorizar a venda |
 
-O último cálculo mede quanto ficou acima da maior alçada presente. A aprovação insuficiente continua irregular. As três medidas descrevem os mesmos contratos e não devem ser somadas. Para estimar perda financeira, seria preciso saber por qual preço cada venda teria ocorrido sem a concessão.
+O painel chama a última medida de **Excedente da política**. Uma autorização com teto insuficiente continua irregular. As três medidas descrevem os mesmos contratos e não devem ser somadas. Para estimar perda financeira, seria preciso saber por qual preço cada venda teria ocorrido sem a concessão.
+
+Alterne entre **Projeto** e **Corretor** e escolha o motivo **Alçada insuficiente**. Pesquise `1330` em **Contratos irregulares**. Nesse contrato do Vista do Rio, o desconto foi de **9,83%**. Quem registrou podia conceder **3%** e quem aprovou tinha teto de **8%**. Dos R$ 91.218,67 de desconto, **R$ 16.944,79** ficaram acima do maior limite dos dois participantes.
 
 <details>
 <summary>Ver os 11 projetos e os 17 corretores vinculados às irregularidades</summary>
@@ -163,85 +230,13 @@ O vínculo comercial identifica os contratos a revisar. A alçada é do usuário
 | Vila Andiroba | 2 | 30.522,83 | Beatriz Cardoso, Otávio Mendes |
 | Cedro Azul | 1 | 25.838,49 | Thiago Nascimento |
 
-Em **Alçadas**, alterne entre projeto e corretor e filtre pelo motivo da irregularidade para conferir os contratos.
-
 </details>
 
-## Tratamento dos dados
+## Assistente em linguagem natural
 
-Os critérios abaixo explicam como a aplicação interpreta a base recebida. As premissas sobre registros incompletos podem ser revistas com a área responsável.
+Em `/assistente`, faça uma pergunta em português e abra **Premissas do cálculo** para conferir o recorte. Em **Ver evidências**, examine os registros. Expanda **SQL e parâmetros** para reproduzir o resultado em uma cópia do banco com as mesmas visões e operações.
 
-<details>
-<summary>Ver regras, justificativas e efeitos nos indicadores</summary>
-
-| Problema encontrado | Regra adotada | Justificativa | Impacto |
-| --- | --- | --- | --- |
-| Variações de grafia | Normalizar acentos, espaços, maiúsculas e situações equivalentes nas visões | A grafia varia após a migração | Um mesmo estado entra em uma única categoria |
-| Venda vigente e situações contraditórias | Contar contratos ativos ou quitados sem data de distrato. A data de distrato prevalece sobre o rótulo ativo | Uma venda desfeita deixa de compor a carteira | 1.405 vigentes, sendo 1.260 ativos e 145 quitados. Dos 123 distratados, 12 ainda constavam como ativos |
-| Unidade e contrato em desacordo | Verificar primeiro a pendência de aprovação, depois a venda vigente e, na ausência delas, preservar permuta ou reserva cadastral | O cadastro isolado pode induzir a uma segunda venda | Oito unidades cadastradas como disponíveis ficam bloqueadas. O estoque efetivo tem 674 disponíveis, 55 reservadas, 1.399 vendidas e 72 em permuta |
-| Duas vendas vigentes na mesma unidade | Preservar os dois contratos e contar o imóvel uma vez no estoque | A base não determina qual contrato deve ser revisto | Seis imóveis explicam a diferença entre 1.405 contratos e 1.399 unidades vendidas |
-| Cadastros duplicados | Priorizar CPF normalizado. Associar um cadastro sem CPF a um CPF conhecido apenas se nome e telefone coincidirem com um único CPF | Há homônimos. Nome sozinho é insuficiente | Sem vínculo seguro com um CPF, agrupar separadamente por nome e telefone ou usar o ID se faltar telefone. Contatos compartilhados ainda exigem revisão |
-| Parcelas repetidas | Manter uma por contrato, tipo e número. Preferir indício de pagamento e depois o menor ID | Evitar somar a mesma obrigação duas vezes | Das 25.921 parcelas de vendas vigentes, restam 25.906 após retirar 15 repetições do cálculo |
-| Pagamentos parciais | Deduzir o valor pago | Parte da dívida já foi liquidada | Só o saldo das 43 parcelas parciais entra na carteira |
-| Baixa com data e sem valor | Presumir quitação no cenário padrão. Manter a dívida no conservador | A data indica uma baixa, mas falta confirmar o montante | 20 parcelas exigem conciliação, das quais 19 superam 30 dias |
-| Valor integral sem data | Reconhecer o valor recebido e conservar a data desconhecida | Evitar cobrar de novo ou inventar uma data | 14 parcelas quitadas sem data de recebimento |
-| Possível erro de escala | Sinalizar valores acima do dobro da tabela e impedir esse valor em novas vendas | A base não permite inferir o preço correto | Três contratos preservados podem distorcer o valor médio. Preços acima da tabela não geram desconto positivo |
-| Corretor ausente | Incluir a venda no total e permitir filtrar a ausência de vínculo | O contrato existe mesmo sem atribuição a um corretor | 25 contratos vigentes ficam fora da classificação por corretor identificado |
-| Aprovação irregular | Exigir outra pessoa com limite suficiente na assinatura | A autorização precisa cobrir todo o desconto | Os 31 casos ficam identificados para revisão, sem anular as vendas |
-| Corte temporal | Fixar a posição em 30/11/2026. Separar vencido até o corte de atraso superior a 30 dias | Uma parcela de 31/10 tem exatamente 30 dias | Só vencimentos anteriores a 31/10/2026 entram no segundo grupo. A carteira aberta inclui os futuros |
-| Arredondamento | Comparar preços em centavos e limites em pontos-base. Arredondar o excedente consolidado após a soma | O percentual exibido pode ocultar um centavo | O limite exato é aceito. Um centavo adicional de desconto exige aprovação |
-
-</details>
-
-## Da proposta ao distrato
-
-Pesquise o projeto e a unidade pelo código. Bloco e número podem se repetir no mesmo empreendimento. Selecione o comprador existente ou cadastre um novo. Alterar a pesquisa desfaz a seleção anterior. Um possível duplicado precisa ser conferido antes de criar outro registro. Quando informado, o CPF fictício deve ter 11 dígitos. A base usa dígitos verificadores inválidos de propósito.
-
-O [cálculo de desconto](lib/domain/desconto.ts) compara o preço de tabela com o valor proposto. Um preço acima da tabela exige confirmação. Só unidades com situação efetiva **Disponível** podem ser vendidas.
-
-```mermaid
-flowchart TD
-    D["Unidade disponível"] -->|Dentro da alçada| V["Contrato ativo e unidade vendida"]
-    D -->|Acima da alçada| P["Contrato aguardando aprovação e unidade reservada"]
-    P -->|Aprovação| V
-    P -->|Reprovação| R["Contrato reprovado"]
-    R -->|Sem outra venda ou pendência| D
-    V -->|Distrato| T["Contrato distratado"]
-    T -->|Sem outra venda vigente| D
-    T -->|Outra venda vigente| B["Unidade continua vendida"]
-```
-
-Para aprovar ou reprovar, é preciso ser da Gerência ou da Diretoria, ter alçada suficiente e ser uma pessoa diferente de quem registrou a proposta. A fila usa a data de referência para a decisão. O distrato exige contrato ativo e data igual ou posterior à assinatura e à aprovação, quando houver. Nenhuma dessas operações aceita data posterior ao corte.
-
-A ativação gera as [parcelas em aberto](lib/domain/parcelas.ts). O distrato suspende as que ainda estiverem em aberto e preserva os registros. O **Histórico de Auditoria** identifica o responsável, o instante real da ação e os dados antes e depois da mudança.
-
-<details>
-<summary>Como o plano de pagamento fecha no valor do contrato</summary>
-
-À vista, a parcela única vence na assinatura. No financiamento bancário, a entrada é de 10% e cerca de 25% se distribuem em 6 a 36 mensalidades, conforme a previsão de entrega. No plano direto com a incorporadora, a entrada é de 15% e cerca de 60% se dividem em 24 mensalidades.
-
-Nos dois planos parcelados, a entrada vence na assinatura. Os valores são arredondados em centavos e o saldo exato fica para as chaves, um mês após a última mensalidade. Parcelas nulas ou negativas impedem até mesmo a reserva.
-
-</details>
-
-## Arquitetura
-
-| Tecnologia | Responsabilidade | Motivo da escolha |
-| --- | --- | --- |
-| Next.js, React e TypeScript | Páginas, componentes interativos e rotas HTTP no mesmo projeto | Compartilhar tipos entre tela e servidor e executar a aplicação em um processo local |
-| SQLite e `node:sqlite` | Dados, visões e transações | Trabalhar com a base recebida sem instalar um serviço de banco ou compilar um driver adicional |
-| Zod | Validar dados da API e planos do assistente | Restringir campos e combinações antes de consultar ou gravar |
-| Tailwind CSS e Lucide React | Estilos e ícones dos componentes | Manter a navegação e os formulários consistentes em telas de diferentes tamanhos |
-| Recharts | Gráficos do painel | Comparar os projetos e mostrar o efeito da conciliação |
-| `node:test`, `tsx` e Playwright | Testes em TypeScript, HTTP e navegador | Conferir regras isoladas e reproduzir a sequência usada pelas equipes |
-
-Os [componentes](components) apresentam os dados. Os [Route Handlers](app/api) validam a sessão e o perfil ativo nas rotas protegidas. A [camada de domínio](lib/domain) aplica as regras de venda, alçada, distrato e indicadores.
-
-A [conexão operacional](lib/db/connection.ts) usa chaves estrangeiras, WAL e espera de até cinco segundos por um bloqueio. Com `BEGIN IMMEDIATE`, a aplicação obtém acesso de escrita antes de conferir novamente a unidade ou a pendência. Assim, duas solicitações simultâneas não conseguem confirmar a mesma venda ou decidir o mesmo contrato duas vezes. Contrato, estoque, parcelas e histórico são gravados na mesma transação. Se uma etapa falhar, as mudanças são desfeitas.
-
-## Assistente de consultas
-
-Comece uma **Nova conversa** a cada grupo. Para testar uma continuação, envie a segunda frase na mesma conversa. Os resultados são da base inicial.
+Inicie uma **Nova conversa** a cada pergunta independente. Nas linhas com ↳, continue na mesma conversa para reaproveitar o contexto. Os exemplos usam a base original.
 
 | Pergunta ou continuação | Resultado esperado |
 | --- | --- |
@@ -254,18 +249,139 @@ Comece uma **Nova conversa** a cada grupo. Para testar uma continuação, envie 
 | Qual cidade tem mais clientes inadimplentes? | Belém, com 43 clientes. A cidade é a do empreendimento |
 | Quantos compradores adquiriram exatamente duas unidades? | 67 pessoas |
 | Qual a situação da unidade #365? | Disponível no Edifício Alameda Norte, com preço de tabela de R$ 703.900,46 |
+| Venda a unidade #365. | Recusa a operação. O assistente é somente leitura. |
 
-Confira os filtros e o período na resposta e abra **Premissas do cálculo**. Em **Ver evidências**, examine as linhas do resultado. A opção **SQL e parâmetros** mostra a consulta e a ordem dos valores usados. Os totais são calculados antes do limite de **50 linhas**. Para repetir a consulta, use uma cópia operacional com as mesmas visões e os mesmos movimentos.
+<details>
+<summary>Como a pergunta se transforma em uma consulta verificável</summary>
 
-O interpretador local identifica a intenção, extrai filtros e resolve períodos. Nas vendas, “durante 2025” restringe a assinatura ao ano, “desde janeiro de 2025” vai até a referência e “até 2025” inclui os anos anteriores. O navegador mantém o plano anterior em memória para completar escolhas pendentes. **Nova conversa** limpa esse contexto.
+1. A [API](app/api/assistente/route.ts) valida a sessão, a pergunta e o contexto. O navegador mantém a conversa em memória. **Nova conversa** limpa o contexto.
+2. O [interpretador](lib/assistente/interpretar.ts) identifica a medida e os filtros. Em vendas, “durante 2025” considera as assinaturas do ano. “Desde janeiro de 2025” vai até a data de referência. “Até 2025” inclui os anos anteriores.
+3. A [validação semântica](lib/assistente/validacao.ts) verifica a compatibilidade dos filtros. Se faltar o critério de uma classificação, o assistente pede esclarecimento antes de calcular.
+4. O [planejador](lib/assistente/consultas.ts) monta SQL parametrizado com operações previstas. O [serviço](lib/assistente/servico.ts) lê o catálogo e os dados na mesma transação. A [conexão](lib/db/connection-readonly.ts) abre o SQLite com `readOnly: true` e `PRAGMA query_only = ON`.
+5. Os totais são calculados antes do limite de **50 linhas** de evidência. Uma consulta válida sem resultados ainda mostra o SQL. Uma solicitação de escrita é recusada.
 
-A validação semântica verifica se a medida admite as condições pedidas. O plano estruturado passa pelo Zod e o servidor monta SQL parametrizado a partir de expressões previstas. Os pedidos de escrita são recusados. A [conexão exclusiva de leitura](lib/db/connection-readonly.ts) abre o SQLite com `readOnly: true` e `PRAGMA query_only = ON`.
+</details>
 
-Esse caminho determinístico permite repetir um cálculo sem custo de API ou envio dos dados a um modelo externo. A cobertura linguística é limitada. Algumas negações, exclusões e combinações de filtros podem exigir reformulação. O assistente pode pedir esclarecimentos, como na classificação acima. Não executa SQL livre. Consulte os [critérios, exemplos e limites do assistente](docs/assistente.md).
+O assistente usa regras locais e consultas parametrizadas para que o mesmo recorte seja reproduzível e a demonstração não dependa de um provedor externo. O vocabulário é limitado. Consulte [perguntas, filtros e limites do assistente](docs/assistente.md).
+
+## Decisões de modelagem e tratamento dos dados
+
+Na primeira execução, o [script de preparação](scripts/db-utils.mjs) copia o banco original e acrescenta à base de trabalho os campos de reprovação e observação em `contrato`, os de suspensão em `parcela`, a tabela `historico_auditoria` e índices. A inicialização preserva os registros recebidos. Cada venda, decisão ou distrato altera de fato a cópia operacional.
+
+As [cinco visões SQL](sql/schema_aditivo_e_views.sql) permitem que a operação, o painel e o assistente usem as mesmas definições sem reescrever o histórico da migração.
+
+| Visão | O que resolve |
+| --- | --- |
+| `vw_projeto_canonico` | Padroniza o regime do projeto e calcula o valor de tabela das unidades. Se faltar o VGV previsto, usa essa soma como referência. |
+| `vw_pessoa_canonica` | Associa cadastros a uma mesma pessoa e preserva os IDs de origem. |
+| `vw_contrato_canonico` | Determina se a venda está vigente, se admite distrato e se o desconto teve aprovação válida na assinatura. |
+| `vw_unidade_canonica` | Confronta o cadastro com contratos e pendências para determinar a disponibilidade efetiva. |
+| `vw_parcela_canonica` | Identifica parcelas repetidas e calcula saldo e atraso nos cenários padrão e conservador. |
+
+**O que muda conforme a pergunta?** O estoque conta imóveis distintos. A carteira soma saldos de contratos vigentes. A auditoria de descontos preserva a decisão da assinatura, mesmo após o distrato.
+
+<details>
+<summary>Conferir as regras de tratamento e o impacto de cada decisão</summary>
+
+| Situação | Critério adotado e motivo | Efeito na base inicial |
+| --- | --- | --- |
+| Grafias diferentes | Normalizar espaços, caixa, acentos e termos equivalentes antes de comparar situações. | Variações de “disponível” e de “distratado” entram na mesma categoria de cada estado. |
+| Contrato ativo com data de distrato | A data de distrato prevalece sobre o rótulo. São vigentes os ativos e quitados sem distrato. | 1.405 vigentes, dos quais 1.260 ativos e 145 quitados. Entre os 123 distratados, 12 ainda traziam o rótulo de ativo. |
+| Cadastro e contrato em desacordo | Primeiro verificar pendências de aprovação, depois vendas vigentes. Na ausência de ambas, preservar permuta ou reserva comercial. | Oito falsos disponíveis saem da oferta. As 2.200 unidades se dividem em 674 disponíveis, 55 reservadas, 1.399 vendidas e 72 em permuta. |
+| Duas vendas vigentes do mesmo imóvel | Preservar os contratos até revisão documental e contar a unidade uma vez no estoque. | Seis imóveis explicam a diferença entre 1.405 vendas e 1.399 unidades vendidas. Distratar apenas um vínculo não libera o imóvel. |
+| Identificação do comprador | Priorizar CPF normalizado. Sem CPF, associar a um CPF conhecido apenas quando nome e telefone indicarem um único CPF. Sem vínculo seguro, agrupar à parte por nome e telefone ou usar o ID se faltar telefone. | O menor ID representa o grupo. Os 1.587 cadastros correspondem a 1.522 pessoas. Usar só o nome confundiria homônimos. |
+| Parcelas repetidas | Por contrato, tipo e número, priorizar a linha com data ou valor de pagamento. Em empate, usar o menor ID. | Das 25.921 linhas de vendas vigentes, 25.906 entram no cálculo. As 15 repetições ficam preservadas na origem. |
+| Pagamento parcial | Deduzir o que já foi pago para evitar cobrança em duplicidade. | Nas 43 parcelas parciais, só o saldo residual entra na carteira. |
+| Data de baixa sem valor | A data sugere quitação. No cenário conservador, manter o saldo até a conciliação. | 20 baixas merecem conferência, das quais 19 ultrapassam 30 dias. |
+| Valor integral sem data | Reconhecer o valor pago sem inventar a data. | 14 parcelas têm saldo zero e data de recebimento desconhecida. |
+| Possível erro de escala | Sinalizar valores acima do dobro da tabela. Preservar o valor original por falta de evidência para corrigi-lo. | Três contratos podem distorcer o valor médio. Preços acima da tabela não reduzem a soma dos descontos. |
+| Corretor ausente | Incluir o contrato nos totais e separar a ausência de vínculo da classificação por profissional. | 25 contratos vigentes ficam fora do ranking de corretores identificados. |
+| Aprovação insuficiente ou ausente | Conferir o registrador e o aprovador na data da venda, sem aplicar políticas posteriores. Excluir pendentes e reprovados da auditoria de vendas fechadas. | 31 contratos ficam sinalizados para revisão. A irregularidade não cancela automaticamente a venda. |
+| Data de corte | A carteira em aberto inclui vencimentos futuros. A vencida inclui o dia 30/11/2026. | Uma parcela vencida em 31/10/2026 tem exatamente 30 dias de atraso no corte. Só vencimentos anteriores entram em “mais de 30 dias”. |
+| Arredondamento | Comparar o desconto com o limite sem arredondar antes da decisão. Somar os excedentes antes de arredondar o total. | O limite exato é aceito. Um centavo adicional de desconto exige aprovação. |
+
+</details>
+
+<details>
+<summary>Reproduzir o total de inadimplência em SQL</summary>
+
+Execute na cópia operacional preparada pela aplicação. A visão já resolve a vigência, os pagamentos e as duplicidades. A consulta usa o cenário padrão.
+
+```sql
+SELECT COUNT(*) AS parcelas,
+       COUNT(DISTINCT id_pessoa_canonico) AS clientes,
+       ROUND(SUM(saldo_aberto), 2) AS saldo
+FROM vw_parcela_canonica
+WHERE venda_vigente = 1
+  AND em_atraso_gt30 = 1;
+```
+
+Na base inicial, o resultado é **431 parcelas**, **139 pessoas** e **R$ 12.373.031,36**. A contagem distinta se aplica ao identificador da pessoa já conciliada.
+
+</details>
+
+## Arquitetura e API
+
+O Next.js reúne [páginas](app), [componentes React](components) e [rotas HTTP](app/api) em um processo local. O TypeScript permite compartilhar tipos entre as telas e o [domínio](lib/domain). O Zod valida as entradas. Tailwind CSS e Lucide compõem a interface e o Recharts apresenta os gráficos. O uso de `node:sqlite` preserva o formato recebido e dispensa um servidor de banco separado.
+
+Para evitar **vendas simultâneas da mesma unidade**, a [conexão operacional](lib/db/connection.ts) habilita chaves estrangeiras, WAL e espera de até cinco segundos por bloqueio. Com `BEGIN IMMEDIATE`, o servidor obtém acesso de escrita antes de reler a unidade ou a pendência. O [registro da venda](lib/domain/vendas.ts) reúne comprador novo, contrato, estoque, parcelas aplicáveis e histórico em uma transação. Se uma etapa falhar, a operação inteira é desfeita. Se duas pessoas tentarem vender a mesma unidade, a segunda encontra o estado atualizado e recebe um conflito.
+
+<details>
+<summary>Consultar os pontos de entrada por responsabilidade</summary>
+
+| Responsabilidade | Método e rota | Função |
+| --- | --- | --- |
+| Sessão | `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout` | Iniciar, consultar e encerrar a sessão |
+| Compradores | `GET /api/pessoas` | Buscar cadastros ou conferir uma possível duplicidade |
+| Vendas | `GET /api/vendas`, `POST /api/vendas` | Ler o catálogo ou registrar a venda, incluindo o novo comprador quando solicitado |
+| Aprovações | `GET /api/aprovacoes`, `POST /api/aprovacoes/{id}` | Listar propostas e decidir pelo ID do contrato |
+| Distratos | `GET /api/distratos`, `POST /api/distratos/{id}` | Buscar contratos elegíveis e registrar o distrato |
+| Auditoria | `GET /api/historico` | Consultar eventos por ação, usuário, contrato, unidade ou texto |
+| Assistente | `POST /api/assistente` | Receber a pergunta e o contexto para uma consulta somente leitura |
+
+O [painel](lib/domain/painel.ts) lê as visões diretamente no servidor. Os [cálculos dos indicadores](lib/domain/indicadores.ts) consolidam os grupos e os cenários exibidos na tela. A página recebe o resultado sem uma chamada adicional do navegador a uma API do painel.
+
+</details>
+
+## Operação local (runbook)
+
+O arquivo original fica em `data/seed/muirapiranga_case.db`. Por padrão, a aplicação grava em `data/muirapiranga_case.db`. O diretório `data/seed` deve permanecer intacto.
+
+| Situação | Procedimento | Como confirmar |
+| --- | --- | --- |
+| Retomar uma sessão de trabalho | Execute `npm start` na raiz. O servidor reutiliza a compilação e a base existentes. | Procure o último contrato em **Histórico de Auditoria**. |
+| Código atualizado, mas tela antiga | Pare o processo com `Ctrl+C`. Se as dependências mudaram, rode `npm install`. Execute `npm run build` e depois `npm start`. | Confira a nova tela. As operações anteriores devem permanecer. |
+| Porta 3000 ocupada | No PowerShell, execute `$env:PORT="3001"` e depois `npm start`. No Bash, use `PORT=3001 npm start`. | Abra [http://localhost:3001/login](http://localhost:3001/login). |
+| Falha ao carregar `node:sqlite` | Confira `node -v` no terminal que inicia a aplicação e use Node.js 22.13.0 ou superior. | Reinicie pelo mesmo terminal. |
+| Unidade ausente ou proposta já decidida | Atualize a tela, confira a fila e pesquise o contrato no histórico antes de repetir a operação. | Verifique a situação efetiva do imóvel no assistente. |
+| Saldo diferente do roteiro | Confira a base em uso, o cenário do painel, os filtros e as vendas já feitas. | Na base inicial, em **Padrão**, a carteira em aberto é de R$ 399.935.644,20. |
+
+### Restaurar a base de demonstração
+
+> **Atenção.** A restauração descarta as operações locais, inclusive o histórico gerado na simulação. Se definiu `MUIRAPIRANGA_DB_PATH`, confira o destino antes de continuar. O comando atua sobre esse arquivo.
+
+Pare todas as instâncias que usam essa base. Se precisar preservar o trabalho, faça uma cópia de segurança antes de prosseguir. Na raiz do projeto, execute o [script de restauração](scripts/reset-db.mjs) e inicie o servidor.
+
+```sh
+npm run reset-db
+npm start
+```
+
+O script recria a base de trabalho e reaplica as visões. Confira se a unidade **#365** está disponível e se a carteira voltou ao saldo inicial.
+
+<details>
+<summary>Configuração opcional e execução em desenvolvimento</summary>
+
+- `npm run dev` prepara a base e inicia o servidor de desenvolvimento. Por padrão, usa a mesma cópia de dados de `npm start`.
+- `MUIRAPIRANGA_DB_PATH` permite apontar para outro arquivo operacional. Use um caminho absoluto e exclusivo para cada simulação que deseja isolar.
+- `SESSION_SECRET` substitui o segredo local de demonstração. `COOKIE_SECURE=true` ativa a marca `Secure` para uso com HTTPS.
+- O fluxo com npm foi verificado no Windows e no Ubuntu via WSL 2 com Node.js 22.23.3 e npm 10.9.9. O [package.json](package.json) indica pnpm 12.14.0 e o [arquivo de versões](pnpm-lock.yaml) fixa as dependências para esse gerenciador.
+
+</details>
 
 ## Testes
 
-Após instalar as dependências, execute na raiz do projeto.
+A suíte reúne **59 testes**. Após instalar as dependências, execute os comandos a seguir na raiz do projeto.
 
 ```sh
 npx tsc --noEmit --incremental false
@@ -286,24 +402,33 @@ npm exec --prefix qa -- playwright install chromium
 node --test --test-concurrency=1 qa/vendas.mjs qa/assistente.mjs qa/ciclo-assistente.mjs
 ```
 
-Os testes verificam a seleção do comprador, inclusive com respostas de busca atrasadas, e a preservação da leitura do assistente sem gravação. O [ciclo da unidade](qa/ciclo-assistente.mjs) compara o navegador, a API, o painel e o SQLite. As suítes usam cópias temporárias do banco. As verificações das auditorias independentes ficam fora do repositório e dessa contagem.
+Os testes verificam a seleção do comprador, inclusive com respostas de busca atrasadas, e a preservação da leitura do assistente sem gravação. O [ciclo da unidade](qa/ciclo-assistente.mjs) compara o navegador, a API, o painel e o SQLite. As suítes usam cópias temporárias do banco. A revisão complementar de 70 perguntas do assistente fica fora dessa contagem.
+
+## Limitações conhecidas
+
+- **Autenticação de demonstração.** A tela mostra as contas fictícias e a senha compartilhada. A base usa SHA-256 sem salt. Sem configuração externa, a aplicação usa um segredo de assinatura local conhecido. O logout remove o cookie do navegador, sem revogação central de sessões. Restrinja o uso ao ambiente local.
+- **Posição temporal.** A data de referência é fixa. Um filtro de vencimento seleciona parcelas da posição atual. Para reconstruir o saldo de outro mês, seria necessário dispor do histórico de movimentações correspondente.
+- **Qualidade dos dados.** Telefones compartilhados e homônimos podem exigir revisão. As vendas simultâneas do legado e os valores com possível erro de escala continuam registrados até conferência documental.
+- **Escopo financeiro.** O calendário de parcelas mostra vencimentos. O recebimento efetivo depende das baixas. A base não oferece os custos e as despesas necessários para calcular lucro.
+- **Escopo das consultas.** Algumas negações e combinações de filtros exigem reformulação. O assistente não executa SQL livre nem exporta a lista completa. Para limitar o processamento local, o serviço aceita até 100 projetos e até 100 mil linhas somadas entre `parcela`, `contrato`, `pessoa` e `unidade`.
+- **Concorrência.** O SQLite serializa as escritas. Para uma operação com muitas gravações simultâneas, seria preciso medir a espera por bloqueio e a taxa de conflitos.
 
 ## Como usei inteligência artificial
 
-Usei o Gemini para estruturar o projeto e o Codex para implementar funcionalidades, investigar os dados no SQLite, escrever testes e revisar a documentação. Pedi que as revisões fossem feitas em cópias da base, com testes no navegador e conferência dos resultados no SQLite. O assistente da Muirapiranga funciona localmente, com regras de interpretação e consultas SQL, sem depender de um modelo generativo.
+### Ferramentas e responsabilidades
+
+| Etapa | Como trabalhei |
+| --- | --- |
+| Planejamento | Usei o Gemini para Arquitetar e estruturar a base e as regras do projeto. |
+| Implementação e revisão | Usei o Codex para implementar funcionalidades, investigar os dados no SQLite, escrever testes e revisar a documentação. Pedi que as verificações usassem cópias da base, com testes no navegador e conferência dos resultados no SQLite. |
+| Demonstração | Usei o ChatGPT para preparar o roteiro e as instruções de gravação com o Skydive. Usei o Claude e Capcut na edição do vídeo. |
+
+O arquivo [AGENTS.md](AGENTS.md) reúne as regras de negócio, os cuidados com o banco e os critérios de conferência usados nas revisões. O assistente da aplicação funciona com regras locais e consultas SQL, sem depender das ferramentas de desenvolvimento.
+
+### Três decisões em que revi o trabalho da IA
 
 **1. Quem está comprando o imóvel?** Na primeira revisão, o formulário mostrou “Nenhum cliente encontrado” e ainda permitiu registrar uma venda de R$ 686.217,03 para o comprador anterior. Pedi que esse fluxo fosse corrigido antes de avançar com o assistente. Agora, alterar a busca desfaz a seleção e exige uma nova escolha. O [teste de venda no navegador](qa/vendas.mjs) também confirma que uma resposta atrasada não troca o comprador escolhido.
 
 **2. Vendas sem corretor.** Os 43 testes do [PR #4](https://github.com/joaofranco02/muirapiranga-platform/pull/4) passaram. Mesmo assim, pedi uma segunda revisão para conferir se as respostas atendiam às perguntas de negócio. Ao receber “Liste as vendas sem corretor”, o assistente retornava os 1.380 contratos **com** corretor. Pedi ao Codex que reproduzisse o erro. A correção separou o filtro “sem corretor” do agrupamento “por corretor”. A consulta passou a trazer os **25 contratos sem corretor**, que somam R$ 14.848.826,18. O [teste de regressão](tests/assistente-filtros.test.ts) confere se as vendas com e sem corretor somam o total de cada ano, em quantidade e em valor.
 
 **3. Qual versão o avaliador vai executar?** Pedi uma revisão do código disponível no GitHub. Ao repetir as 70 perguntas, o Codex obteve apenas 46 respostas iguais às da versão local corrigida. O PR #4 havia integrado uma versão anterior. Pedi ao Codex que verificasse se os cinco commits de correção tinham chegado à `main` pelo [PR #5](https://github.com/joaofranco02/muirapiranga-platform/pull/5). Depois da integração, as 70 respostas coincidiram. O [teste da unidade #365](qa/ciclo-assistente.mjs) também confirmou que o assistente acompanhava a reserva, a venda e a liberação do imóvel após o distrato.
-
-Para a demonstração, usei o ChatGPT para preparar o roteiro e as instruções de gravação com o Skydive. Usei o Claude na edição do vídeo.
-
-## Limites da demonstração
-
-A autenticação segue o enunciado, com senha fictícia compartilhada, SHA-256 sem salt e configuração de sessão para uso local. O acesso deve ficar restrito à demonstração. Para uso real, seria necessário rever as credenciais e a gestão de sessões.
-
-A base retrata uma posição em 30/11/2026. Filtrar por data não reconstrói a carteira de cada mês. A base não informa os custos e as despesas necessários ao cálculo do lucro. O cronograma de vencimentos também não prevê o recebimento efetivo. Em um ambiente com muitas gravações simultâneas, seria preciso medir o impacto da fila de escritas do SQLite.
-
-Uma possível evolução seria priorizar a cobrança por concentração de saldo e idade da dívida, depois de conciliar as baixas incompletas.
