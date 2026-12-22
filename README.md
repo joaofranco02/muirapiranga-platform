@@ -45,17 +45,23 @@ Na tela de login, selecione um cartão para preencher os campos ou informe o e-m
 | **Bia Fontes**<br>`bia.fontes@muirapiranga-case.com.br` | Financeiro | Não | Não | Sim |
 | **Davi Lessa**<br>`davi.lessa@muirapiranga-case.com.br` | Comercial inativo | Acesso bloqueado | — | — |
 
-As permissões são verificadas no servidor. Para decidir uma proposta, a pessoa também precisa ter alçada suficiente na data da assinatura e ser diferente de quem registrou a venda. Em 30/11/2026, os limites são **3%** para Comercial, **8%** para Gerência e **100%** para Diretoria. O Financeiro não tem alçada comercial.
+O servidor aplica **controle de acesso por perfil (RBAC)**. Para [decidir uma proposta](lib/domain/aprovacoes.ts), a pessoa também precisa ter alçada suficiente na data da assinatura e ser diferente de quem registrou a venda. Em 30/11/2026, os limites são **3%** para Comercial, **8%** para Gerência e **100%** para Diretoria. O Financeiro não tem alçada comercial.
 
-<details>
-<summary>Como o servidor valida o login e a sessão</summary>
+### Como o servidor valida o login e a sessão
 
 1. O [login](app/api/auth/login/route.ts) procura o e-mail normalizado na tabela `usuario`, compara a senha em SHA-256 com `senha_hash` e exige `ativo = 1`. Com a senha correta, Davi recebe `403` por estar inativo.
-2. A [sessão](lib/domain/auth.ts) usa o cookie `muirapiranga_session`, assinado com HMAC-SHA256, com `HttpOnly`, `SameSite=Lax` e validade de sete dias. O conteúdo inclui o ID do usuário, a emissão e a expiração.
-3. As páginas internas redirecionam para `/login` quando não há sessão válida. Nas APIs protegidas, `requireAuth` verifica a assinatura e a validade e relê o perfil e o campo `ativo` no SQLite. Uma sessão inválida recebe `401`. Uma conta inativa ou sem permissão recebe `403`.
-4. **Sair** chama [o encerramento de sessão](app/api/auth/logout/route.ts) e expira o cookie no navegador. As [limitações de segurança](#limitações-conhecidas) restringem essa configuração à demonstração local.
+2. O servidor emite um [cookie de sessão](lib/domain/auth.ts) chamado `muirapiranga_session`. O formato é próprio, sem JWT. A assinatura HMAC-SHA256 protege a integridade do ID do usuário e dos horários de emissão e expiração. O cookie vale sete dias, usa `HttpOnly` e `SameSite=Lax` e recebe o atributo `Secure` quando `COOKIE_SECURE=true`.
+3. **Sair** chama [`POST /api/auth/logout`](app/api/auth/logout/route.ts) e expira o cookie no navegador. Consulte os [limites da autenticação e das sessões](#autenticação-e-sessões) antes de disponibilizar a aplicação fora do ambiente local.
 
-</details>
+### Proteção das páginas e da API
+
+O [layout da área interna](app/(sistema)/layout.tsx) chama `getServerSessionUser()` e redireciona para `/login` se não obtiver um usuário ativo. As páginas de [operações](app/(sistema)/operacoes/page.tsx), [histórico](app/(sistema)/historico/page.tsx) e [análise](app/(sistema)/analitico/page.tsx) também verificam a sessão antes de consultar os dados.
+
+O projeto usa Node.js para verificar a assinatura com `node:crypto` e consultar o perfil atual no SQLite com [`node:sqlite`](lib/db/connection.ts). Essas verificações ficam junto às operações de leitura e escrita, sem `middleware.ts` ou `proxy.ts`. O [Next.js pode reutilizar o layout durante a navegação](https://nextjs.org/docs/15/app/guides/authentication#layouts-and-auth-checks). Uma chamada direta à API também pode ocorrer sem passar pela página.
+
+Por isso, cada rota protegida chama [`requireAuth()`](lib/domain/auth.ts). A função valida a assinatura e a expiração, relê `ativo` e `perfil` no banco e verifica as permissões da operação. Sessão ausente, inválida ou expirada resulta em `401`. Conta inativa ou perfil sem permissão resulta em `403`.
+
+**Exemplo de autorização.** Bia, do Financeiro, pode consultar o [catálogo de vendas](app/api/vendas/route.ts) com `GET /api/vendas`. Se tentar registrar uma venda com `POST /api/vendas`, a API responde `403`. O [teste de autorização](tests/phase2.test.ts) confere esse bloqueio. No [assistente](app/api/assistente/route.ts), os quatro perfis ativos podem consultar os dados por uma conexão somente de leitura.
 
 ## Camada de escrita
 
@@ -93,8 +99,7 @@ flowchart TD
 
 A [decisão](lib/domain/aprovacoes.ts) não pode anteceder a assinatura. A fila usa 30/11/2026 como data da decisão. A alçada aplicável é a vigente **na assinatura**. O [distrato](lib/domain/distratos.ts) exige contrato ativo e data igual ou posterior à assinatura e à aprovação, se houver. As parcelas em aberto ficam marcadas como suspensas, com a data do cancelamento. Os registros permanecem disponíveis para auditoria.
 
-<details>
-<summary>Como o plano de pagamento fecha no valor do contrato</summary>
+#### Como o plano de pagamento fecha no valor do contrato
 
 O sistema [valida o plano](lib/domain/parcelas.ts) antes de reservar ou ativar a venda. Todas as parcelas devem ser positivas e a soma deve fechar em centavos.
 
@@ -105,8 +110,6 @@ O sistema [valida o plano](lib/domain/parcelas.ts) antes de reservar ou ativar a
 | Direto com a incorporadora | 15% | Cerca de 60% em 24 meses | Saldo restante |
 
 Nos planos parcelados, as chaves vencem um mês após a última mensalidade e absorvem a diferença de arredondamento. Mesmo à vista, a parcela nasce em aberto. O registro da venda não comprova o recebimento.
-
-</details>
 
 ### Histórico de auditoria
 
@@ -156,8 +159,7 @@ A primeira revisão de cobrança pode começar por **Residencial Mirabel, Torre 
 
 Para conferir os dados, alterne entre **Padrão** e **Conservador**. Selecione **Residencial Mirabel** na classificação por empreendimento para filtrar a tabela de parcelas. Confira o tipo de parcela no gráfico e pesquise por cliente, contrato ou parcela. Os cartões do topo continuam mostrando a carteira consolidada do cenário.
 
-<details>
-<summary>Ver os 14 empreendimentos por valor em atraso</summary>
+#### 14 empreendimentos por valor em atraso
 
 As contagens e o atraso consideram mais de 30 dias. A última coluna divide esse atraso pela carteira em aberto do respectivo projeto.
 
@@ -179,8 +181,6 @@ As contagens e o atraso consideram mais de 30 dias. A última coluna divide esse
 | Edifício Alameda Norte | 26 | 6 | 114.189,85 | 18.846.654,70 | 0,61% |
 
 As linhas somam 140 clientes. A pessoa `#187` tem saldo em atraso no Pátio Ingá Offices e no Jardim Pupunha. Conta uma vez em cada projeto e uma vez no consolidado de 139 pessoas.
-
-</details>
 
 ### Clientes · quantos compraram mais de uma unidade?
 
@@ -211,8 +211,7 @@ O painel chama a última medida de **Excedente da política**. Uma autorização
 
 Alterne entre **Projeto** e **Corretor** e escolha o motivo **Alçada insuficiente**. Pesquise `1330` em **Contratos irregulares**. Nesse contrato do Vista do Rio, o desconto foi de **9,83%**. Quem registrou podia conceder **3%** e quem aprovou tinha teto de **8%**. Dos R$ 91.218,67 de desconto, **R$ 16.944,79** ficaram acima do maior limite dos dois participantes.
 
-<details>
-<summary>Ver os 11 projetos e os 17 corretores vinculados às irregularidades</summary>
+#### 11 projetos e 17 corretores vinculados às irregularidades
 
 O vínculo comercial identifica os contratos a revisar. A alçada é do usuário que registrou ou aprovou a venda. O corretor vinculado pode não ter participado da decisão.
 
@@ -229,8 +228,6 @@ O vínculo comercial identifica os contratos a revisar. A alçada é do usuário
 | Recanto Tucumã | 1 | 40.323,73 | Daniela Fernandes |
 | Vila Andiroba | 2 | 30.522,83 | Beatriz Cardoso, Otávio Mendes |
 | Cedro Azul | 1 | 25.838,49 | Thiago Nascimento |
-
-</details>
 
 ## Assistente em linguagem natural
 
@@ -251,8 +248,7 @@ Inicie uma **Nova conversa** a cada pergunta independente. Nas linhas com ↳, c
 | Qual a situação da unidade #365? | Disponível no Edifício Alameda Norte, com preço de tabela de R$ 703.900,46 |
 | Venda a unidade #365. | Recusa a operação. O assistente é somente leitura. |
 
-<details>
-<summary>Como a pergunta se transforma em uma consulta verificável</summary>
+### Como a pergunta se transforma em uma consulta verificável
 
 1. A [API](app/api/assistente/route.ts) valida a sessão, a pergunta e o contexto. O navegador mantém a conversa em memória. **Nova conversa** limpa o contexto.
 2. O [interpretador](lib/assistente/interpretar.ts) identifica a medida e os filtros. Em vendas, “durante 2025” considera as assinaturas do ano. “Desde janeiro de 2025” vai até a data de referência. “Até 2025” inclui os anos anteriores.
@@ -260,9 +256,7 @@ Inicie uma **Nova conversa** a cada pergunta independente. Nas linhas com ↳, c
 4. O [planejador](lib/assistente/consultas.ts) monta SQL parametrizado com operações previstas. O [serviço](lib/assistente/servico.ts) lê o catálogo e os dados na mesma transação. A [conexão](lib/db/connection-readonly.ts) abre o SQLite com `readOnly: true` e `PRAGMA query_only = ON`.
 5. Os totais são calculados antes do limite de **50 linhas** de evidência. Uma consulta válida sem resultados ainda mostra o SQL. Uma solicitação de escrita é recusada.
 
-</details>
-
-O assistente usa regras locais e consultas parametrizadas para que o mesmo recorte seja reproduzível e a demonstração não dependa de um provedor externo. O vocabulário é limitado. Consulte [perguntas, filtros e limites do assistente](docs/assistente.md).
+O assistente usa regras locais e consultas parametrizadas para que o mesmo recorte seja reproduzível e a demonstração não dependa de um provedor externo. Consulte [perguntas e filtros aceitos](docs/assistente.md) e a [nota de calibração de confiança](#nota-de-calibração-de-confiança-do-assistente).
 
 ## Decisões de modelagem e tratamento dos dados
 
@@ -280,8 +274,7 @@ As [cinco visões SQL](sql/schema_aditivo_e_views.sql) permitem que a operação
 
 **O que muda conforme a pergunta?** O estoque conta imóveis distintos. A carteira soma saldos de contratos vigentes. A auditoria de descontos preserva a decisão da assinatura, mesmo após o distrato.
 
-<details>
-<summary>Conferir as regras de tratamento e o impacto de cada decisão</summary>
+### Regras de tratamento e impacto de cada decisão
 
 | Situação | Critério adotado e motivo | Efeito na base inicial |
 | --- | --- | --- |
@@ -300,10 +293,7 @@ As [cinco visões SQL](sql/schema_aditivo_e_views.sql) permitem que a operação
 | Data de corte | A carteira em aberto inclui vencimentos futuros. A vencida inclui o dia 30/11/2026. | Uma parcela vencida em 31/10/2026 tem exatamente 30 dias de atraso no corte. Só vencimentos anteriores entram em “mais de 30 dias”. |
 | Arredondamento | Comparar o desconto com o limite sem arredondar antes da decisão. Somar os excedentes antes de arredondar o total. | O limite exato é aceito. Um centavo adicional de desconto exige aprovação. |
 
-</details>
-
-<details>
-<summary>Reproduzir o total de inadimplência em SQL</summary>
+### Cálculo da inadimplência em SQL
 
 Execute na cópia operacional preparada pela aplicação. A visão já resolve a vigência, os pagamentos e as duplicidades. A consulta usa o cenário padrão.
 
@@ -318,16 +308,13 @@ WHERE venda_vigente = 1
 
 Na base inicial, o resultado é **431 parcelas**, **139 pessoas** e **R$ 12.373.031,36**. A contagem distinta se aplica ao identificador da pessoa já conciliada.
 
-</details>
-
 ## Arquitetura e API
 
 O Next.js reúne [páginas](app), [componentes React](components) e [rotas HTTP](app/api) em um processo local. O TypeScript permite compartilhar tipos entre as telas e o [domínio](lib/domain). O Zod valida as entradas. Tailwind CSS e Lucide compõem a interface e o Recharts apresenta os gráficos. O uso de `node:sqlite` preserva o formato recebido e dispensa um servidor de banco separado.
 
 Para evitar **vendas simultâneas da mesma unidade**, a [conexão operacional](lib/db/connection.ts) habilita chaves estrangeiras, WAL e espera de até cinco segundos por bloqueio. Com `BEGIN IMMEDIATE`, o servidor obtém acesso de escrita antes de reler a unidade ou a pendência. O [registro da venda](lib/domain/vendas.ts) reúne comprador novo, contrato, estoque, parcelas aplicáveis e histórico em uma transação. Se uma etapa falhar, a operação inteira é desfeita. Se duas pessoas tentarem vender a mesma unidade, a segunda encontra o estado atualizado e recebe um conflito.
 
-<details>
-<summary>Consultar os pontos de entrada por responsabilidade</summary>
+### Pontos de entrada por responsabilidade
 
 | Responsabilidade | Método e rota | Função |
 | --- | --- | --- |
@@ -340,8 +327,6 @@ Para evitar **vendas simultâneas da mesma unidade**, a [conexão operacional](l
 | Assistente | `POST /api/assistente` | Receber a pergunta e o contexto para uma consulta somente leitura |
 
 O [painel](lib/domain/painel.ts) lê as visões diretamente no servidor. Os [cálculos dos indicadores](lib/domain/indicadores.ts) consolidam os grupos e os cenários exibidos na tela. A página recebe o resultado sem uma chamada adicional do navegador a uma API do painel.
-
-</details>
 
 ## Operação local (runbook)
 
@@ -358,7 +343,7 @@ O arquivo original fica em `data/seed/muirapiranga_case.db`. Por padrão, a apli
 
 ### Restaurar a base de demonstração
 
-> **Atenção.** A restauração descarta as operações locais, inclusive o histórico gerado na simulação. Se definiu `MUIRAPIRANGA_DB_PATH`, confira o destino antes de continuar. O comando atua sobre esse arquivo.
+**Atenção.** A restauração descarta as operações locais, inclusive o histórico gerado na simulação. Se definiu `MUIRAPIRANGA_DB_PATH`, confira o destino antes de continuar. O comando atua sobre esse arquivo.
 
 Pare todas as instâncias que usam essa base. Se precisar preservar o trabalho, faça uma cópia de segurança antes de prosseguir. Na raiz do projeto, execute o [script de restauração](scripts/reset-db.mjs) e inicie o servidor.
 
@@ -369,15 +354,12 @@ npm start
 
 O script recria a base de trabalho e reaplica as visões. Confira se a unidade **#365** está disponível e se a carteira voltou ao saldo inicial.
 
-<details>
-<summary>Configuração opcional e execução em desenvolvimento</summary>
+### Configuração opcional e execução em desenvolvimento
 
 - `npm run dev` prepara a base e inicia o servidor de desenvolvimento. Por padrão, usa a mesma cópia de dados de `npm start`.
 - `MUIRAPIRANGA_DB_PATH` permite apontar para outro arquivo operacional. Use um caminho absoluto e exclusivo para cada simulação que deseja isolar.
 - `SESSION_SECRET` substitui o segredo local de demonstração. `COOKIE_SECURE=true` ativa a marca `Secure` para uso com HTTPS.
 - O fluxo com npm foi verificado no Windows e no Ubuntu via WSL 2 com Node.js 22.23.3 e npm 10.9.9. O [package.json](package.json) indica pnpm 12.14.0 e o [arquivo de versões](pnpm-lock.yaml) fixa as dependências para esse gerenciador.
-
-</details>
 
 ## Testes
 
@@ -406,12 +388,31 @@ Os testes verificam a seleção do comprador, inclusive com respostas de busca a
 
 ## Limitações conhecidas
 
-- **Autenticação de demonstração.** A tela mostra as contas fictícias e a senha compartilhada. A base usa SHA-256 sem salt. Sem configuração externa, a aplicação usa um segredo de assinatura local conhecido. O logout remove o cookie do navegador, sem revogação central de sessões. Restrinja o uso ao ambiente local.
+### Autenticação e sessões
+
+**Restrinja a demonstração ao ambiente local.** Em `/login`, qualquer pessoa com acesso à aplicação pode selecionar uma conta ativa, inclusive a da Diretoria. O [controle por perfil](#autenticação-e-perfis) limita as ações da conta escolhida. As credenciais compartilhadas impedem atribuir uma operação a uma pessoa real com segurança.
+
+- **Identidade.** O login usa a tabela local `usuario`. Não há integração com provedor externo via OAuth 2.0 ou OpenID Connect, nem login único corporativo (SSO).
+- **Senhas e assinatura.** A base fictícia usa SHA-256 sem salt para as senhas. Se `SESSION_SECRET` não estiver definido, o servidor usa uma chave de assinatura conhecida, incluída no código.
+- **Revogação.** O servidor não mantém um registro que permita revogar uma sessão individual. Após **Sair**, uma cópia do cookie ainda pode ser aceita até expirar, enquanto a conta estiver ativa e a chave permanecer a mesma. Desativar a conta bloqueia os próximos acessos de todas as sessões desse usuário enquanto ela estiver inativa.
+
+### Dados, operação e escala
+
 - **Posição temporal.** A data de referência é fixa. Um filtro de vencimento seleciona parcelas da posição atual. Para reconstruir o saldo de outro mês, seria necessário dispor do histórico de movimentações correspondente.
 - **Qualidade dos dados.** Telefones compartilhados e homônimos podem exigir revisão. As vendas simultâneas do legado e os valores com possível erro de escala continuam registrados até conferência documental.
 - **Escopo financeiro.** O calendário de parcelas mostra vencimentos. O recebimento efetivo depende das baixas. A base não oferece os custos e as despesas necessários para calcular lucro.
 - **Escopo das consultas.** Algumas negações e combinações de filtros exigem reformulação. O assistente não executa SQL livre nem exporta a lista completa. Para limitar o processamento local, o serviço aceita até 100 projetos e até 100 mil linhas somadas entre `parcela`, `contrato`, `pessoa` e `unidade`.
 - **Concorrência.** O SQLite serializa as escritas. Para uma operação com muitas gravações simultâneas, seria preciso medir a espera por bloqueio e a taxa de conflitos.
+
+### Nota de calibração de confiança do assistente
+
+Uma pergunta inédita pode produzir um **número plausível para uma regra de negócio diferente da pretendida**, sem aviso de erro. Isso pode acontecer quando a pergunta deixa implícitos o critério, o período ou o tipo de contagem.
+
+Na base original, **438 contratos** tiveram desconto acima da alçada de quem registrou a venda. Destes, **407** tiveram aprovação válida. Para investigar irregularidades, pergunte “Quantos contratos foram fechados com desconto acima da alçada sem aprovação válida?”. O resultado esperado é **31**. Contar os 438 como irregulares incluiria os 407 casos autorizados.
+
+**O que foi conferido.** A revisão complementar, feita fora dos 59 testes do repositório, repetiu 61 perguntas iniciais e 9 continuações. Os 70 textos coincidiram com as respostas de referência da versão corrigida após normalizar os espaços. Foram reexecutadas 62 consultas SQL e conferidas 433 linhas de evidência. Nos oito casos sem consulta, o assistente pediu cinco esclarecimentos, recusou duas solicitações e classificou uma pergunta como fora do escopo.
+
+Essa comparação mede a repetibilidade dos casos revisados. Ela não estima a taxa de acerto para novas perguntas. Antes de usar um número em uma decisão, confira a métrica, o período e os filtros em **Premissas do cálculo**. Abra **Ver evidências** e **SQL e parâmetros**. Em caso de dúvida, compare o resultado com o painel ou com uma consulta independente que aplique a regra desejada.
 
 ## Como usei inteligência artificial
 
@@ -419,9 +420,9 @@ Os testes verificam a seleção do comprador, inclusive com respostas de busca a
 
 | Etapa | Como trabalhei |
 | --- | --- |
-| Planejamento | Usei o Gemini para Arquitetar e estruturar a base e as regras do projeto. |
+| Planejamento | Usei o Gemini para Arquitetar e estruturar a base do projeto. |
 | Implementação e revisão | Usei o Codex para implementar funcionalidades, investigar os dados no SQLite, escrever testes e revisar a documentação. Pedi que as verificações usassem cópias da base, com testes no navegador e conferência dos resultados no SQLite. |
-| Demonstração | Usei o ChatGPT para preparar o roteiro e as instruções de gravação com o Skydive. Usei o Claude e Capcut na edição do vídeo. |
+| Demonstração | Usei o ChatGPT para preparar o roteiro e as instruções de gravação com o Skydive. Usei o Claude na edição do vídeo. |
 
 O arquivo [AGENTS.md](AGENTS.md) reúne as regras de negócio, os cuidados com o banco e os critérios de conferência usados nas revisões. O assistente da aplicação funciona com regras locais e consultas SQL, sem depender das ferramentas de desenvolvimento.
 
